@@ -11,11 +11,9 @@ import (
 	"github.com/alatticeio/lattice/internal/agent/log"
 	"github.com/alatticeio/lattice/internal/server/models"
 	"github.com/alatticeio/lattice/pkg/utils"
+	"github.com/alatticeio/lattice/pkg/utils/vm"
 
 	"github.com/patrickmn/go-cache"
-	"github.com/prometheus/client_golang/api"
-	"github.com/prometheus/client_golang/api/prometheus/v1"
-	"github.com/prometheus/common/model"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -31,7 +29,7 @@ type MonitorService interface {
 }
 
 type monitorService struct {
-	api     v1.API
+	api     *vm.Client
 	log     *log.Logger
 	timeout time.Duration
 	cache   *cache.Cache
@@ -70,15 +68,13 @@ func NewMonitorServiceWithOptions(opts MonitorServiceOptions) (MonitorService, e
 		opts.Logger = log.GetLogger("vm-service")
 	}
 
-	client, err := api.NewClient(api.Config{
-		Address: opts.Address,
-	})
+	client, err := vm.NewClient(opts.Address)
 	if err != nil {
 		return nil, err
 	}
 
 	return &monitorService{
-		api:     v1.NewAPI(client),
+		api:     client,
 		log:     opts.Logger,
 		timeout: opts.Timeout,
 		cache:   cache.New(5*time.Minute, 10*time.Minute),
@@ -96,7 +92,7 @@ func NewMonitorServiceWithOptions(opts MonitorServiceOptions) (MonitorService, e
 //}
 //
 //// queryInstant executes a PromQL Instant Query and handles warnings uniformly
-//func (v *monitorService) queryInstant(ctx context.Context, promql string, ts time.Time) (model.Value, error) {
+//func (v *monitorService) queryInstant(ctx context.Context, promql string, ts time.Time) (vm.Value, error) {
 //	ctx, cancel := v.ensureTimeout(ctx)
 //	defer cancel()
 //
@@ -166,7 +162,7 @@ func (v *monitorService) GetTopologySnapshot(ctx context.Context) ([]models.Peer
 // QueryByTime executes an Instant Query
 // query: PromQL statement, e.g. `last_over_time(peer_status[5m])`
 // t: target time. Pass time.Now() for current, or a past timestamp for historical data.
-func (v *monitorService) QueryByTime(ctx context.Context, query string, t time.Time) (model.Vector, error) {
+func (v *monitorService) QueryByTime(ctx context.Context, query string, t time.Time) (vm.Vector, error) {
 	// 1. Call the underlying v1.API. Note: the Query interface returns a “snapshot” at time t
 	result, warnings, err := v.api.Query(ctx, query, t)
 	if err != nil {
@@ -180,9 +176,9 @@ func (v *monitorService) QueryByTime(ctx context.Context, query string, t time.T
 
 	// 3. Type assertion. Instant Query results are typically a Vector
 	// If you query a non-existent metric, an empty Vector is returned rather than an error
-	vector, ok := result.(model.Vector)
+	vector, ok := result.(vm.Vector)
 	if !ok {
-		return nil, fmt.Errorf("unexpected result type: %T, expected model.Vector", result)
+		return nil, fmt.Errorf("unexpected result type: %T, expected vm.Vector", result)
 	}
 
 	return vector, nil
@@ -201,7 +197,7 @@ func (s *monitorService) GetNodeSnapshot(ctx context.Context, namespace string) 
 		return nil, err
 	}
 
-	vector, ok := val.(model.Vector)
+	vector, ok := val.(vm.Vector)
 	if !ok {
 		return nil, fmt.Errorf("unexpected prometheus return type")
 	}
@@ -275,7 +271,7 @@ func (s *monitorService) GetGlobalStats(ctx context.Context, metricName string) 
 		return nil, err
 	}
 
-	vector, ok := val.(model.Vector)
+	vector, ok := val.(vm.Vector)
 	if !ok {
 		return nil, fmt.Errorf("unexpected vector type")
 	}
@@ -349,7 +345,7 @@ func (s *monitorService) GetWorkspaceAggregatedMonitor(ctx context.Context, name
 
 	// 5. Throughput trend (past 1h, 2m granularity, TX + RX)
 	eg.Go(func() error {
-		r := v1.Range{
+		r := vm.Range{
 			Start: time.Now().Add(-1 * time.Hour),
 			End:   time.Now(),
 			Step:  time.Minute * 2,
@@ -460,7 +456,7 @@ func (s *monitorService) GetWorkspaceDashboard(ctx context.Context, namespace st
 
 	// 4. Throughput trend (last 1h, 2m granularity, TX + RX, unit Mbps)
 	eg.Go(func() error {
-		r := v1.Range{
+		r := vm.Range{
 			Start: time.Now().Add(-1 * time.Hour),
 			End:   time.Now(),
 			Step:  2 * time.Minute,
@@ -551,8 +547,8 @@ func (s *monitorService) GetWorkspaceDashboard(ctx context.Context, namespace st
 }
 
 // formatVectorValue formats a scalar value
-func (s *monitorService) formatVectorValue(val model.Value) string {
-	vector, ok := val.(model.Vector)
+func (s *monitorService) formatVectorValue(val vm.Value) string {
+	vector, ok := val.(vm.Vector)
 	if !ok || len(vector) == 0 {
 		return "0.0"
 	}
@@ -561,19 +557,19 @@ func (s *monitorService) formatVectorValue(val model.Value) string {
 
 // processMatrixToTrend converts a Range Query Matrix to frontend waveform format
 // nolint:unused
-func (s *monitorService) processMatrixToTrend(val model.Value) models.TrendData {
+func (s *monitorService) processMatrixToTrend(val vm.Value) models.TrendData {
 	return s.processMatrixToTrendWithRX(val, nil)
 }
 
 // processMatrixToTrendWithRX fills both TX and RX trend data
-func (s *monitorService) processMatrixToTrendWithRX(txVal model.Value, rxVal model.Value) models.TrendData {
+func (s *monitorService) processMatrixToTrendWithRX(txVal vm.Value, rxVal vm.Value) models.TrendData {
 	trend := models.TrendData{
 		Timestamps: []string{},
 		TXData:     []float64{},
 		RXData:     []float64{},
 	}
 
-	txMatrix, ok := txVal.(model.Matrix)
+	txMatrix, ok := txVal.(vm.Matrix)
 	if ok && len(txMatrix) > 0 {
 		for _, sample := range txMatrix[0].Values {
 			trend.Timestamps = append(trend.Timestamps, sample.Timestamp.Time().Format("15:04"))
@@ -581,7 +577,7 @@ func (s *monitorService) processMatrixToTrendWithRX(txVal model.Value, rxVal mod
 		}
 	}
 
-	rxMatrix, ok := rxVal.(model.Matrix)
+	rxMatrix, ok := rxVal.(vm.Matrix)
 	if ok && len(rxMatrix) > 0 {
 		for _, sample := range rxMatrix[0].Values {
 			trend.RXData = append(trend.RXData, float64(sample.Value))
@@ -593,8 +589,8 @@ func (s *monitorService) processMatrixToTrendWithRX(txVal model.Value, rxVal mod
 
 // convertVectorToNodes converts node label information to a detail list
 // Data source: lattice_peer_status, labels: workspace_id, node_id, peer_id, endpoint, alias
-func (s *monitorService) convertVectorToNodes(val model.Value) []models.NodeMonitorDetail {
-	vector, _ := val.(model.Vector)
+func (s *monitorService) convertVectorToNodes(val vm.Value) []models.NodeMonitorDetail {
+	vector, _ := val.(vm.Vector)
 	nodes := make([]models.NodeMonitorDetail, 0)
 	for _, sample := range vector {
 		online := float64(sample.Value) == 1
@@ -618,7 +614,7 @@ func (s *monitorService) fetchThroughput(ctx context.Context, namespace string) 
 		return models.StatCard{Label: "Real-time Throughput", Value: "0.0", Unit: "Mbps", Trend: "stable", Color: "text-blue-500"}
 	}
 
-	vec, _ := val.(model.Vector)
+	vec, _ := val.(vm.Vector)
 	if len(vec) == 0 {
 		return models.StatCard{Label: "Real-time Throughput", Value: "0.0", Unit: "Mbps", Trend: "stable", Color: "text-blue-500"}
 	}
@@ -745,7 +741,7 @@ func (s *monitorService) GetGlobalDashboard(ctx context.Context) (*models.Dashbo
 	// 7. Global throughput trend (from midnight today to now, 4h granularity, up to 6 points)
 	eg.Go(func() error {
 		midnight := time.Now().Truncate(24 * time.Hour)
-		r := v1.Range{
+		r := vm.Range{
 			Start: midnight,
 			End:   time.Now(),
 			Step:  4 * time.Hour,

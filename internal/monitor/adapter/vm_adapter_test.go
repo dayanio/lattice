@@ -3,17 +3,17 @@ package adapter
 import (
 	"testing"
 
-	"github.com/prometheus/common/model"
+	"github.com/alatticeio/lattice/pkg/utils/vm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestParseVMValue_Scalar(t *testing.T) {
-	vec := model.Vector{
-		&model.Sample{
-			Metric:    model.Metric{"peer_id": "test-peer"},
-			Value:     model.SampleValue(42.5),
-			Timestamp: model.Time(1705312800000),
+	vec := vm.Vector{
+		&vm.Sample{
+			Metric:    map[string]string{"peer_id": "test-peer"},
+			Value:     42.5,
+			Timestamp: vm.Timestamp(1705312800000),
 		},
 	}
 	result, err := parseVMValue(vec, "scalar")
@@ -23,7 +23,7 @@ func TestParseVMValue_Scalar(t *testing.T) {
 }
 
 func TestParseVMValue_EmptyVector(t *testing.T) {
-	vec := model.Vector{}
+	vec := vm.Vector{}
 	result, err := parseVMValue(vec, "scalar")
 	require.NoError(t, err)
 	require.NotNil(t, result.Scalar)
@@ -31,11 +31,11 @@ func TestParseVMValue_EmptyVector(t *testing.T) {
 }
 
 func TestParseVMValue_Table(t *testing.T) {
-	vec := model.Vector{
-		&model.Sample{
-			Metric:    model.Metric{"peer_id": "abc", "__name__": "lattice_cpu"},
-			Value:     model.SampleValue(72.4),
-			Timestamp: model.Time(1705312800000),
+	vec := vm.Vector{
+		&vm.Sample{
+			Metric:    map[string]string{"peer_id": "abc", "__name__": "lattice_cpu"},
+			Value:     72.4,
+			Timestamp: vm.Timestamp(1705312800000),
 		},
 	}
 	result, err := parseVMValue(vec, "table")
@@ -47,10 +47,10 @@ func TestParseVMValue_Table(t *testing.T) {
 }
 
 func TestParseVMValue_DefaultFallback(t *testing.T) {
-	vec := model.Vector{
-		&model.Sample{
-			Value:     model.SampleValue(99.0),
-			Timestamp: model.Time(1705312800000),
+	vec := vm.Vector{
+		&vm.Sample{
+			Value:     99.0,
+			Timestamp: vm.Timestamp(1705312800000),
 		},
 	}
 	result, err := parseVMValue(vec, "unknown_type")

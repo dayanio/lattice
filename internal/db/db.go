@@ -16,6 +16,8 @@ import (
 	"github.com/alatticeio/lattice/internal/agent/store"
 	"github.com/alatticeio/lattice/internal/db/gormstore"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,9 +56,21 @@ func NewStore(cfg *config.Config) (store.Store, error) {
 		}
 
 	default:
-		// Open-source default: SQLite. DSN is the file path, defaults to lattice.db when empty.
+		// Open-source default: SQLite. DSN is the file path; defaults to
+		// ~/.lattice/lattice.db so running latticed never pollutes the CWD.
 		if dsn == "" {
-			dsn = "lattice.db"
+			dsn = defaultSQLitePath()
+		}
+		if !strings.HasPrefix(dsn, ":memory:") && !strings.HasPrefix(dsn, "file::memory:") {
+			dbPath := dsn
+			if idx := strings.IndexByte(dbPath, '?'); idx >= 0 {
+				dbPath = dbPath[:idx]
+			}
+			if dir := filepath.Dir(dbPath); dir != "" && dir != "." {
+				if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+					return nil, fmt.Errorf("db: create sqlite dir (%s): %w", dir, mkErr)
+				}
+			}
 		}
 		// Serialize writers gracefully: WAL + a busy timeout prevent
 		// SQLITE_BUSY errors when background workers (reconcile runner,
@@ -85,6 +99,16 @@ func NewStore(cfg *config.Config) (store.Store, error) {
 	}
 
 	return gormstore.New(db)
+}
+
+// defaultSQLitePath returns ~/.lattice/lattice.db, falling back to lattice.db
+// if the user's home directory cannot be resolved.
+func defaultSQLitePath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "lattice.db"
+	}
+	return filepath.Join(home, ".lattice", "lattice.db")
 }
 
 // openWithRetry attempts to open the database connection up to 5 times, with a 5-second interval between attempts.
