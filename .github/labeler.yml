@@ -1,0 +1,25 @@
+# Area labels applied automatically by .github/workflows/labeler.yml on
+# opened/synchronize/reopened. Labels must pre-exist in the repo (the
+# workflow can't create them). `ci` matches any .github/ change including
+# workflow edits; the others map to top-level trees.
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**']
+server:
+  - changed-files:
+      - any-glob-to-any-file: ['cmd/latticed/**', 'cmd/manager/**', 'internal/server/**', 'internal/db/**', 'api/**']
+agent:
+  - changed-files:
+      - any-glob-to-any-file: ['cmd/lattice/**', 'cmd/ferry/**', 'cmd/castcmd/**', 'internal/agent/**', 'internal/relay/**', 'internal/dataplane/**', 'pkg/**']
+apple:
+  - changed-files:
+      - any-glob-to-any-file: ['apple/**']
+frontend:
+  - changed-files:
+      - any-glob-to-any-file: ['frontend/**']
+deploy:
+  - changed-files:
+      - any-glob-to-any-file: ['deploy/**', 'config/**', 'charts/**', 'Dockerfile*']
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['docs/**', '**/*.md']
