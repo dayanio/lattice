@@ -42,10 +42,9 @@ import (
 var (
 	latticedBin string // path to the latticed binary (built in BeforeSuite when empty)
 	serverURL   string // http://127.0.0.1:<port>
-	natsURL     string // nats://127.0.0.1:4222
 
 	serverCmd  *exec.Cmd
-	serverDir  string // working dir holding lattice.db
+	serverDir  string // temp dir holding isolated HOME/.lattice/lattice.db
 	httpClient = &http.Client{Timeout: 10 * time.Second}
 )
 
@@ -72,20 +71,14 @@ var _ = BeforeSuite(func() {
 	port := l.Addr().(*net.TCPAddr).Port
 	Expect(l.Close()).To(Succeed())
 	serverURL = "http://127.0.0.1:" + strconv.Itoa(port)
-	natsURL = "nats://127.0.0.1:4222"
-
-	// The embedded NATS port is fixed; fail fast with an actionable message.
-	if conn, err := net.DialTimeout("tcp", "127.0.0.1:4222", time.Second); err == nil {
-		_ = conn.Close()
-		Fail("port 4222 is already in use — stop other latticed/standalone instances before running this suite")
-	}
 
 	By("Starting latticed --standalone on " + serverURL)
 	cfgDir := filepath.Join(serverDir, "config")
 	Expect(os.MkdirAll(cfgDir, 0o755)).To(Succeed())
 	cmd := exec.Command(bin, "--standalone", "--config-dir", cfgDir)
-	cmd.Dir = serverDir // lattice.db lands in the temp dir
+	cmd.Dir = serverDir
 	cmd.Env = append(os.Environ(),
+		"HOME="+serverDir, // isolate ~/.lattice/lattice.db per test run
 		fmt.Sprintf("LATTICE_LISTEN=127.0.0.1:%d", port),
 		"LATTICE_RESYNC_INTERVAL=1s", // fast convergence for TTL assertions
 	)

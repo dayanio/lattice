@@ -82,7 +82,10 @@ func (c *Client) dialOnce(ctx context.Context) error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
 	}
-	conn, _, err := dialer.DialContext(ctx, c.url, hdr)
+	conn, resp, err := dialer.DialContext(ctx, c.url, hdr)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		return fmt.Errorf("ws signal dial %s: %w", c.url, err)
 	}

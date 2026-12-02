@@ -96,14 +96,14 @@ func main() {
 	if strings.HasPrefix(*natsURL, "ws://") || strings.HasPrefix(*natsURL, "wss://") {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		wsClient, err := wssignal.NewClient(ctx, *natsURL, "")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "castcmd: connect %s: %v\n", *natsURL, err)
+		wsClient, wsErr := wssignal.NewClient(ctx, *natsURL, "")
+		if wsErr != nil {
+			fmt.Fprintf(os.Stderr, "castcmd: connect %s: %v\n", *natsURL, wsErr)
 			os.Exit(1)
 		}
-		defer wsClient.Close()
-		if err := wsClient.Publish(ctx, subject, payload); err != nil {
-			fmt.Fprintf(os.Stderr, "castcmd: publish: %v\n", err)
+		defer func() { _ = wsClient.Close() }()
+		if pubErr := wsClient.Publish(ctx, subject, payload); pubErr != nil {
+			fmt.Fprintf(os.Stderr, "castcmd: publish: %v\n", pubErr)
 			os.Exit(1)
 		}
 		fmt.Printf("published via ws to %s: %s\n", subject, payload)

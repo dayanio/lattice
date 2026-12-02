@@ -106,8 +106,8 @@ type ICEDialerConfig struct {
 	// updates (Address, AllowedIPs) are always reflected in SYN/ACK peer info.
 	GetLocalPeer   func() *infra.Peer
 	OnPeerReceived func(peer infra.Peer)
-	ShowLog       bool
-	StunServerURL string
+	ShowLog        bool
+	StunServerURL  string
 	// OnRestart is called when a SYN arrives on an already-closed dialer,
 	// indicating the remote peer restarted. Mirrors the Relay dialer pattern.
 	OnRestart func()
