@@ -27,11 +27,32 @@ import (
 	"github.com/pion/stun/v3"
 )
 
+const passThroughBufSize = 2048
+
+var passThroughBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, passThroughBufSize)
+		return &b
+	},
+}
+
 // PassThroughPacket carries a non-STUN UDP packet forwarded from
 // FilteringUDPMux to WireGuard's receive path.
 type PassThroughPacket struct {
-	Data []byte
-	Addr *net.UDPAddr
+	Data    []byte
+	Addr    *net.UDPAddr
+	poolBuf *[]byte // pooled backing buffer owned by FilteringUDPMux; returned via Release
+}
+
+// Release returns any pooled buffer held by the packet back to the pool.
+// Safe to call multiple times or on packets constructed without a pooled buffer.
+func (p *PassThroughPacket) Release() {
+	if p.poolBuf != nil {
+		bp := p.poolBuf
+		p.poolBuf = nil
+		p.Data = nil
+		passThroughBufPool.Put(bp)
+	}
 }
 
 // droppedCounter counts pass-through packets dropped because the channel
@@ -141,14 +162,26 @@ func (f *FilteringUDPMux) readLoop() {
 			// STUN: inject into the mux so connWorker can dispatch by ufrag.
 			f.chanConn.inject(pkt, addr)
 		} else if f.passThroughCh != nil {
-			// Non-STUN (WireGuard encrypted): forward to DefaultBind.
-			// Allocate a fresh buffer; buf is reused on the next iteration.
-			data := make([]byte, n)
+			// Non-STUN (WireGuard encrypted): forward to DefaultBind using a pooled
+			// buffer to avoid per-packet heap allocations on the receive hot path.
+			var (
+				data []byte
+				bp   *[]byte
+			)
+			if n <= passThroughBufSize {
+				bp = passThroughBufPool.Get().(*[]byte)
+				data = (*bp)[:n]
+			} else {
+				data = make([]byte, n)
+			}
 			copy(data, pkt)
 			select {
-			case f.passThroughCh <- PassThroughPacket{Data: data, Addr: udpAddr}:
+			case f.passThroughCh <- PassThroughPacket{Data: data, Addr: udpAddr, poolBuf: bp}:
 			default:
-				// Channel full: drop rather than block the sole reader.
+				// Channel full: return buffer to pool and drop rather than block the sole reader.
+				if bp != nil {
+					passThroughBufPool.Put(bp)
+				}
 				f.droppedCount.Add(1)
 				droppedCounter.Inc()
 			}

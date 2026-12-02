@@ -270,23 +270,70 @@ func (b *DefaultBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 	return fns, uint16(port), nil
 }
 
+// makeReceivePassThrough returns a ReceiveFunc that reads WireGuard packets
+// from ch (populated by FilteringUDPMux.readLoop). After blocking for the first
+// packet, it drains any additional queued packets up to len(bufs) via a
+// non-blocking select so wireguard-go can decrypt the whole batch in one turn.
+func (b *DefaultBind) makeReceivePassThrough(ch <-chan PassThroughPacket) conn.ReceiveFunc {
+	// Single-goroutine cache of the most recent immutable *RelayEndpoint to
+	// avoid per-packet allocations during bursts from the same peer.
+	var (
+		lastAddr netip.AddrPort
+		lastEP   *RelayEndpoint
+	)
+	endpointFor := func(addr *net.UDPAddr) *RelayEndpoint {
+		var ap netip.AddrPort
+		if addr != nil {
+			ap = addr.AddrPort()
+		}
+		if lastEP != nil && ap == lastAddr {
+			return lastEP
+		}
+		ep := &RelayEndpoint{
+			Addr:          ap,
+			TransportType: ICE,
+		}
+		lastAddr = ap
+		lastEP = ep
+		return ep
+	}
+
+	return func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
+		pkt, ok := <-ch
+		if !ok {
+			return 0, net.ErrClosed
+		}
+		sizes[0] = copy(bufs[0], pkt.Data)
+		eps[0] = endpointFor(pkt.Addr)
+		pkt.Release()
+
+		n := 1
+		for n < len(bufs) {
+			select {
+			case pkt, ok = <-ch:
+				if !ok {
+					// Return already-collected packets; the next call will observe
+					// the closed channel and return net.ErrClosed.
+					return n, nil
+				}
+				sizes[n] = copy(bufs[n], pkt.Data)
+				eps[n] = endpointFor(pkt.Addr)
+				pkt.Release()
+				n++
+			default:
+				return n, nil
+			}
+		}
+		return n, nil
+	}
+}
+
 // makeReceiveIPv4 returns a ReceiveFunc that reads WireGuard packets from
 // passThroughCh. FilteringUDPMux.readLoop is the sole reader of the real
 // socket and forwards non-STUN packets here, so there is no race with the
 // mux's internal connWorker goroutine.
 func (b *DefaultBind) makeReceiveIPv4() conn.ReceiveFunc {
-	return func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (n int, err error) {
-		pkt, ok := <-b.passThroughCh
-		if !ok {
-			return 0, net.ErrClosed
-		}
-		sizes[0] = copy(bufs[0], pkt.Data)
-		eps[0] = &RelayEndpoint{
-			Addr:          pkt.Addr.AddrPort(),
-			TransportType: ICE,
-		}
-		return 1, nil
-	}
+	return b.makeReceivePassThrough(b.passThroughCh)
 }
 
 // makeReceiveIPv6 returns a ReceiveFunc that reads WireGuard packets from
@@ -294,24 +341,13 @@ func (b *DefaultBind) makeReceiveIPv4() conn.ReceiveFunc {
 // forwards non-STUN packets here, mirroring the v4 design and supporting
 // ICE over IPv6 without a race with the mux's connWorker goroutine.
 func (b *DefaultBind) makeReceiveIPv6() conn.ReceiveFunc {
-	return func(bufs [][]byte, sizes []int, eps []conn.Endpoint) (n int, err error) {
-		pkt, ok := <-b.passThrough6Ch
-		if !ok {
-			return 0, net.ErrClosed
-		}
-		sizes[0] = copy(bufs[0], pkt.Data)
-		eps[0] = &RelayEndpoint{
-			Addr:          pkt.Addr.AddrPort(),
-			TransportType: ICE,
-		}
-		return 1, nil
-	}
+	return b.makeReceivePassThrough(b.passThrough6Ch)
 }
 
 // TODO: When all Binds handle IdealBatchSize, remove this dynamic function and
 // rename the IdealBatchSize constant to BatchSize.
 func (b *DefaultBind) BatchSize() int {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return conn.IdealBatchSize
 	}
 	return 1

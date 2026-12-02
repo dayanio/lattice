@@ -29,8 +29,9 @@ import (
 // It implements shim.WireGuardBind so the gVisor sandbox can send and
 // receive encrypted WireGuard packets through a plain UDP :port socket.
 type udpBind struct {
-	conn   *net.UDPConn
-	closed atomic.Bool
+	conn    *net.UDPConn
+	readBuf []byte // reusable scratch buffer for Read() to avoid 64KB per-packet heap allocs
+	closed  atomic.Bool
 }
 
 // NewUDPBind opens a UDP socket on the given address and returns a
@@ -51,7 +52,10 @@ func NewUDPBind(addr string) (shim.WireGuardBind, error) {
 	}
 
 	log.Printf("[gvisor] udp bind listening on %s", conn.LocalAddr())
-	return &udpBind{conn: conn}, nil
+	return &udpBind{
+		conn:    conn,
+		readBuf: make([]byte, 65535),
+	}, nil
 }
 
 // Write sends an encrypted WireGuard packet via the UDP socket.
@@ -64,17 +68,18 @@ func (b *udpBind) Write(packet []byte) error {
 }
 
 // Read receives an encrypted WireGuard packet from the UDP socket.
-// The returned slice is owned by the caller.
+// The returned slice is owned by the caller and sized to the exact packet length.
 func (b *udpBind) Read() ([]byte, error) {
 	if b.closed.Load() {
 		return nil, net.ErrClosed
 	}
-	buf := make([]byte, 65535) // max UDP datagram payload
-	n, err := b.conn.Read(buf)
+	n, err := b.conn.Read(b.readBuf)
 	if err != nil {
 		return nil, err
 	}
-	return buf[:n], nil
+	out := make([]byte, n)
+	copy(out, b.readBuf[:n])
+	return out, nil
 }
 
 // Compile-time check.

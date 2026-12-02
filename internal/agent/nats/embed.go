@@ -23,19 +23,34 @@ func RunEmbedded(ctx context.Context, port int, ready chan<- struct{}) error {
 		return fmt.Errorf("create nats store dir: %w", err)
 	}
 
+	host := os.Getenv("NATS_HOST")
+	if host == "" {
+		// Safe default: bind loopback only so embedded NATS is never exposed
+		// unauthenticated on 0.0.0.0. Set NATS_HOST=0.0.0.0 explicitly (alongside
+		// NATS_TOKEN or NATS_USERNAME/NATS_PASSWORD) when remote agents must connect.
+		host = "127.0.0.1"
+	}
+
+	token := os.Getenv("NATS_TOKEN")
+	username := os.Getenv("NATS_USERNAME")
+	password := os.Getenv("NATS_PASSWORD")
+
+	if host != "127.0.0.1" && host != "::1" && host != "localhost" && token == "" && username == "" {
+		log.Printf("WARNING: embedded NATS is binding %s:%d without authentication; set NATS_TOKEN or NATS_USERNAME/NATS_PASSWORD", host, port)
+	}
+
 	opts := &server.Options{
-		Host:   "0.0.0.0",
-		Port:   port,
-		NoSigs: true, // lifecycle controlled by external ctx, prevent NATS from capturing signals
-		NoLog:  true, // suppress NATS internal logs in embedded mode to avoid noise
+		Host:          host,
+		Port:          port,
+		NoSigs:        true, // lifecycle controlled by external ctx, prevent NATS from capturing signals
+		NoLog:         true, // suppress NATS internal logs in embedded mode to avoid noise
+		Authorization: token,
+		Username:      username,
+		Password:      password,
 
 		// JetStream persistence
 		JetStream: true,
 		StoreDir:  storeDir,
-
-		// Embedded mode does not enable authentication; clients connect anonymously.
-		// If authentication is needed, inject via NATS_USERNAME / NATS_PASSWORD environment variables,
-		// and configure server.Options.Username / Password here.
 	}
 
 	ns, err := server.NewServer(opts)
@@ -49,7 +64,7 @@ func RunEmbedded(ctx context.Context, port int, ready chan<- struct{}) error {
 		return fmt.Errorf("nats server did not become ready within 10s")
 	}
 
-	log.Printf("embedded NATS running at nats://0.0.0.0:%d  store=%s", port, storeDir)
+	log.Printf("embedded NATS running at nats://%s:%d  store=%s", host, port, storeDir)
 
 	if ready != nil {
 		close(ready)

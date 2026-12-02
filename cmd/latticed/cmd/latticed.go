@@ -68,9 +68,23 @@ func runLatticed(flags *config.Config) error {
 			flags.RelayAdvertiseURL = "127.0.0.1:6266"
 		}
 		relayFlags := *flags
-		relayFlags.Listen = ":6266" // relayer's default relay port
+		relayFlags.Listen = ":6266" // relayer's default TCP relay port
+		rs := relay.NewServer(&relayFlags)
+		quicListen := flags.RelayQuicURL
+		if quicListen == "" {
+			quicListen = ":6267" // default QUIC Datagram relay port alongside TCP :6266
+		}
+		if tlsCfg, tlsErr := relay.GenerateSelfSignedTLS(); tlsErr != nil {
+			fmt.Printf("WARNING: failed to generate QUIC relay TLS cert, QUIC disabled: %v\n", tlsErr)
+		} else {
+			qs := relay.NewQUICServer(rs.Manager(), flags.RelayAuthToken, flags.RelayRequirePeerAuth)
+			go func() {
+				if startErr := qs.Start(quicListen, tlsCfg); startErr != nil {
+					fmt.Printf("QUIC relay server stopped (%s): %v\n", quicListen, startErr)
+				}
+			}()
+		}
 		g.Go(func() error {
-			rs := relay.NewServer(&relayFlags)
 			return rs.Start()
 		})
 		g.Go(func() error {
