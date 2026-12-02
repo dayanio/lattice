@@ -262,6 +262,22 @@ func (c *QUICClient) Send(ctx context.Context, targetId uint64, relayType uint8,
 	if conn == nil {
 		return errors.New("relay: disconnected")
 	}
+	totalLen := HeaderSize + len(data)
+	if totalLen <= 2048 {
+		bp := GetPayloadBuffer()
+		frame := (*bp)[:totalLen]
+		h := Header{
+			Seq:        c.nextSeq(),
+			PayloadLen: uint32(len(data)),
+			Cmd:        relayType,
+			ToID:       uint32(targetId),
+		}
+		h.MarshalInto(frame[:HeaderSize])
+		copy(frame[HeaderSize:], data)
+		err := conn.SendDatagram(frame)
+		PutPayloadBuffer(bp)
+		return err
+	}
 	frame := c.makeFrame(targetId, relayType, data)
 	return conn.SendDatagram(frame)
 }
@@ -271,6 +287,26 @@ func (c *QUICClient) Send(ctx context.Context, targetId uint64, relayType uint8,
 // the supervisor to re-establish the connection. A permanent error is
 // returned only once the client is closed.
 func (c *QUICClient) ReceiveFunc() wgconn.ReceiveFunc {
+	// Single-goroutine cache of the most recent immutable *infra.RelayEndpoint
+	// to avoid per-datagram heap allocations when receiving bursts from one peer.
+	var (
+		lastToID uint64
+		lastEP   *infra.RelayEndpoint
+	)
+	endpointFor := func(toID uint64) *infra.RelayEndpoint {
+		if lastEP != nil && toID == lastToID {
+			return lastEP
+		}
+		ep := &infra.RelayEndpoint{
+			Addr:          infra.RelayFakeAddrPort(toID),
+			RemoteId:      toID,
+			TransportType: infra.Relay,
+		}
+		lastToID = toID
+		lastEP = ep
+		return ep
+	}
+
 	return func(packets [][]byte, sizes []int, eps []wgconn.Endpoint) (n int, err error) {
 		for {
 			if c.closed.Load() {
@@ -323,11 +359,7 @@ func (c *QUICClient) ReceiveFunc() wgconn.ReceiveFunc {
 				}
 				copy(packets[0], payload)
 				sizes[0] = len(payload)
-				eps[0] = &infra.RelayEndpoint{
-					Addr:          infra.RelayFakeAddrPort(uint64(header.ToID)),
-					RemoteId:      uint64(header.ToID),
-					TransportType: infra.Relay,
-				}
+				eps[0] = endpointFor(uint64(header.ToID))
 				return 1, nil
 
 			case Probe:
