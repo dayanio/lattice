@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	v1alpha1 "github.com/alatticeio/lattice/api/v1alpha1"
 	"github.com/alatticeio/lattice/internal/agent/config"
 	"github.com/alatticeio/lattice/internal/agent/infra"
@@ -119,26 +120,19 @@ func NewServer(ctx context.Context, serverConfig *ServerConfig) (*Server, error)
 	logger := log.GetLogger("management")
 	cfg := serverConfig.Cfg
 
-	// ── Weak Dependency 1: NATS Signal Service (optional) ────────────
-	// If signaling-url is empty or connection fails, fall back to noop; main process continues.
-	var signal infra.SignalService
-	if cfg.SignalingURL == "" {
-		logger.Warn("signaling-url is empty, NATS signal service disabled")
-		signal = managementnats.NewNoopSignalService()
-	} else {
+	// In-memory WebSocket signaling hub (/ws/signal): primary 443-friendly
+	// signaling transport. If an external NATS URL is explicitly configured,
+	// bridge both so legacy NATS clients and WS clients interoperate.
+	wsHub := wssignal.NewHub()
+	var signal infra.SignalService = wsHub
+	if cfg.SignalingURL != "" && !strings.HasPrefix(cfg.SignalingURL, "ws://") && !strings.HasPrefix(cfg.SignalingURL, "wss://") {
 		svc, err := managementnats.NewNatsService(ctx, "lattice-manager", "server", cfg.SignalingURL)
 		if err != nil {
-			logger.Warn("NATS init failed, falling back to noop signal service", "url", cfg.SignalingURL, "err", err)
-			signal = managementnats.NewNoopSignalService()
+			logger.Warn("external NATS init failed, continuing with in-memory /ws/signal hub only", "url", cfg.SignalingURL, "err", err)
 		} else {
-			signal = svc
+			signal = wssignal.NewBridge(svc, wsHub)
 		}
 	}
-
-	// In-memory WebSocket signaling hub (/ws/signal): bridged alongside NATS so
-	// control-plane publishes and RPC handlers serve both NATS and WS clients.
-	wsHub := wssignal.NewHub()
-	signal = wssignal.NewBridge(signal, wsHub)
 
 	// ── Weak Dependency 2: K8s Manager (optional) ────────────────────
 	// Skipped in non-K8s environments (local dev, CI); does not affect HTTP Server startup.
