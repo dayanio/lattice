@@ -36,6 +36,7 @@ import (
 	"github.com/alatticeio/lattice/internal/server/server/middleware"
 	"github.com/alatticeio/lattice/internal/server/service"
 	serverutils "github.com/alatticeio/lattice/internal/server/utils"
+	wssignal "github.com/alatticeio/lattice/internal/signal/ws"
 	"sync"
 	"time"
 
@@ -52,6 +53,7 @@ type Server struct {
 	logger *log.Logger
 	listen string
 	nats   infra.SignalService
+	wsHub  *wssignal.Hub
 	cfg    *config.Config
 
 	client            *resource.Client
@@ -132,6 +134,11 @@ func NewServer(ctx context.Context, serverConfig *ServerConfig) (*Server, error)
 			signal = svc
 		}
 	}
+
+	// In-memory WebSocket signaling hub (/ws/signal): bridged alongside NATS so
+	// control-plane publishes and RPC handlers serve both NATS and WS clients.
+	wsHub := wssignal.NewHub()
+	signal = wssignal.NewBridge(signal, wsHub)
 
 	// ── Weak Dependency 2: K8s Manager (optional) ────────────────────
 	// Skipped in non-K8s environments (local dev, CI); does not affect HTTP Server startup.
@@ -324,6 +331,7 @@ func NewServer(ctx context.Context, serverConfig *ServerConfig) (*Server, error)
 		logger:                        logger,
 		listen:                        cfg.Listen,
 		nats:                          signal,
+		wsHub:                         wsHub,
 		manager:                       mgr,
 		cacheReady:                    cacheReady,
 		client:                        client,
