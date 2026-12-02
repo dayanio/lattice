@@ -1,0 +1,14 @@
+name: "Pull Request Labeler"
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+permissions:
+  # actions/labeler@v5 无 checkout 步骤时经 API 拉取 .github/labeler.yml，
+  # 私有仓需要 contents: read（否则报 "Resource not accessible by integration"）。
+  contents: read
+  pull-requests: write
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v5
