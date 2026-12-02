@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/alatticeio/lattice/internal/agent/infra"
-	"github.com/alatticeio/lattice/internal/server/nats"
 )
 
 // PublishRoute is one 对外发布 rule as broadcast by the control plane (see
@@ -70,12 +69,11 @@ func (t *publishTable) get(name string) (PublishRoute, bool) {
 // has no initial fetch — the table is empty until the first broadcast (any
 // publish mutation triggers one).
 func (c *Node) StartIngress(ctx context.Context, httpAddr string) error {
-	svc, ok := c.natsService.(*nats.NatsSignalService)
-	if !ok {
-		return fmt.Errorf("ingress: NATS signal service unavailable")
+	if c.natsService == nil {
+		return fmt.Errorf("ingress: signal service unavailable")
 	}
 	table := &publishTable{routes: map[string]PublishRoute{}}
-	if err := svc.SubscribeRawPayload(infra.PublishesChangedSubject, func(payload []byte) {
+	if err := c.natsService.SubscribeRawPayload(infra.PublishesChangedSubject, func(payload []byte) {
 		var msg struct {
 			WorkspaceID string         `json:"workspaceId"`
 			Publishes   []PublishRoute `json:"publishes"`

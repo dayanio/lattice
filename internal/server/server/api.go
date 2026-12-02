@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/alatticeio/lattice/internal/agent/infra"
@@ -12,6 +13,7 @@ import (
 	"github.com/alatticeio/lattice/internal/server/models"
 	"github.com/alatticeio/lattice/internal/server/server/middleware"
 	"github.com/alatticeio/lattice/internal/server/service"
+	serverutils "github.com/alatticeio/lattice/internal/server/utils"
 	"github.com/alatticeio/lattice/internal/web"
 	"github.com/alatticeio/lattice/pkg/utils/resp"
 
@@ -166,8 +168,11 @@ func (s *Server) apiRouter() error {
 
 	s.authRouter(s.authService)
 
-	// Discovery — no auth required; returns NATS URL for agent auto-connect.
+	// Discovery — no auth required; returns NATS and WebSocket signaling URLs.
 	api.GET("/discovery", s.handleDiscovery())
+
+	// WebSocket signaling endpoint (/ws/signal) — 443/reverse-proxy friendly.
+	s.GET("/ws/signal", s.handleSignalWS())
 
 	// Public install script — served without authentication.
 	s.GET("/install.sh", installScriptHandler())
@@ -438,10 +443,42 @@ func (s *Server) handleDiscovery() gin.HandlerFunc {
 			enforcerMode = "auto"
 		}
 
+		wsScheme := "ws"
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+			wsScheme = "wss"
+		}
+		wsSignalURL := ""
+		if c.Request.Host != "" {
+			wsSignalURL = wsScheme + "://" + c.Request.Host + "/ws/signal"
+		}
+
 		resp.OK(c, gin.H{
 			"nats_url":      natsURL,
+			"ws_signal_url": wsSignalURL,
 			"stun_url":      stunURL,
 			"enforcer_mode": enforcerMode,
 		})
+	}
+}
+
+func (s *Server) handleSignalWS() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s.wsHub == nil {
+			c.AbortWithStatus(http.StatusServiceUnavailable)
+			return
+		}
+		token := c.Query("token")
+		if authHdr := c.GetHeader("Authorization"); strings.HasPrefix(authHdr, "Bearer ") {
+			token = strings.TrimPrefix(authHdr, "Bearer ")
+		}
+		// If a JWT (3 dot-separated segments) is presented, validate it against
+		// the server's JWT secret before upgrading the WebSocket.
+		if token != "" && strings.Count(token, ".") == 2 {
+			if _, err := serverutils.ParseToken(token); err != nil {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+				return
+			}
+		}
+		s.wsHub.ServeHTTP(c.Writer, c.Request)
 	}
 }

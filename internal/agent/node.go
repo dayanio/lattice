@@ -37,6 +37,7 @@ import (
 	"github.com/alatticeio/lattice/internal/relay"
 	ctrclient "github.com/alatticeio/lattice/internal/server/client"
 	"github.com/alatticeio/lattice/internal/server/nats"
+	wssignal "github.com/alatticeio/lattice/internal/signal/ws"
 	"github.com/alatticeio/lattice/internal/dataplane/transport"
 	"net"
 	"net/http"
@@ -332,9 +333,16 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 		}
 	}
 
-	// NATS signal service: exchanges ICE signaling messages (SYN/ACK/Offer/Answer)
-	// with the control plane and remote peers.
-	natsSignalService, err := nats.NewNatsService(ctx, flags.AppId, "client", flags.GetSignalingURL())
+	// Signal service: exchanges ICE signaling messages (SYN/ACK/Offer/Answer)
+	// with the control plane and remote peers. Selects WebSocket (/ws/signal)
+	// when signalingURL uses ws:// or wss://, otherwise NATS.
+	var natsSignalService infra.SignalService
+	sigURL := flags.GetSignalingURL()
+	if strings.HasPrefix(sigURL, "ws://") || strings.HasPrefix(sigURL, "wss://") {
+		natsSignalService, err = wssignal.NewClient(ctx, sigURL, cfg.Token)
+	} else {
+		natsSignalService, err = nats.NewNatsService(ctx, flags.AppId, "client", sigURL)
+	}
 	if err != nil {
 		return nil, err
 	}

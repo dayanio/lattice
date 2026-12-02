@@ -20,9 +20,13 @@ import (
 	"github.com/alatticeio/lattice/internal/signal"
 )
 
-// SignalService only used for sending signal byte packet
+// SignalHandler handles an incoming decoded SignalPacket for a subscribed subject.
+type SignalHandler func(ctx context.Context, remoteId PeerID, packet *signal.SignalPacket) error
+
+// SignalService abstracts the signaling transport (NATS or WebSocket) used for
+// peer-to-peer ICE/Relay negotiation, control-plane broadcasts, and RPC.
 type SignalService interface {
-	// Send routes a packet to the peer identified by PeerID (NATS subject level).
+	// Send routes a packet to the peer identified by PeerID.
 	// PeerID is sufficient here — full PeerIdentity is not needed for routing.
 	Send(ctx context.Context, peerId PeerID, data []byte) error
 
@@ -31,11 +35,26 @@ type SignalService interface {
 	// (e.g. "your netmap changed, refresh now").
 	Publish(ctx context.Context, subject string, data []byte) error
 
-	//req/resp
+	// Request sends a request-reply RPC to subject.method.
 	Request(ctx context.Context, subject, method string, data []byte) ([]byte, error)
 
-	// server service
+	// Service registers a server-side request handler on subject.
 	Service(subject, queue string, service func(data []byte) ([]byte, error))
+
+	// Subscribe receives JSON-encoded SignalPackets on subject.
+	Subscribe(subject string, onMessage SignalHandler) error
+
+	// SubscribeRaw receives notifications on subject without payload parsing.
+	SubscribeRaw(subject string, onMessage func()) error
+
+	// SubscribeRawPayload receives raw byte payloads on subject.
+	SubscribeRawPayload(subject string, onMessage func(payload []byte)) error
+
+	// Connected reports whether the underlying signaling connection is usable.
+	Connected() bool
+
+	// SetReconnectedHandler registers a callback invoked on each reconnect.
+	SetReconnectedHandler(fn func())
 
 	Flush() error
 

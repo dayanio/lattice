@@ -25,6 +25,11 @@ func (f *fakeSignalService) Request(_ context.Context, _, _ string, _ []byte) ([
 	return nil, nil
 }
 func (f *fakeSignalService) Service(_, _ string, _ func([]byte) ([]byte, error)) {}
+func (f *fakeSignalService) Subscribe(_ string, _ SignalHandler) error           { return nil }
+func (f *fakeSignalService) SubscribeRaw(_ string, _ func()) error               { return nil }
+func (f *fakeSignalService) SubscribeRawPayload(_ string, _ func([]byte)) error  { return nil }
+func (f *fakeSignalService) Connected() bool                                     { return true }
+func (f *fakeSignalService) SetReconnectedHandler(_ func())                      {}
 func (f *fakeSignalService) Flush() error                                        { return nil }
 func (f *fakeSignalService) Close() error                                        { return nil }
 func (f *fakeSignalService) Publish(_ context.Context, subject string, data []byte) error {

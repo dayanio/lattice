@@ -60,14 +60,19 @@ func (n *noopSignalService) Service(_, _ string, _ func([]byte) ([]byte, error))
 	n.log.Warn("nats: Service() called on noop signal service, subscription skipped")
 }
 
-func (n *noopSignalService) Close() error { return nil }
+func (n *noopSignalService) Subscribe(_ string, _ SignalHandler) error          { return nil }
+func (n *noopSignalService) SubscribeRaw(_ string, _ func()) error              { return nil }
+func (n *noopSignalService) SubscribeRawPayload(_ string, _ func([]byte)) error { return nil }
+func (n *noopSignalService) Connected() bool                                    { return false }
+func (n *noopSignalService) SetReconnectedHandler(_ func())                     {}
+func (n *noopSignalService) Close() error                                       { return nil }
 
 // NewNoopSignalService returns a no-op SignalService for degraded mode when NATS is unavailable.
 func NewNoopSignalService() infra.SignalService {
 	return &noopSignalService{log: log.GetLogger("nats-noop")}
 }
 
-type SignalHandler func(ctx context.Context, peerId infra.PeerID, packet *signal.SignalPacket) error
+type SignalHandler = infra.SignalHandler
 
 type NatsSignalService struct {
 	log *log.Logger
