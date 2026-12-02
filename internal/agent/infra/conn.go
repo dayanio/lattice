@@ -49,6 +49,7 @@ type DefaultBind struct {
 	PublicKey     wgtypes.Key
 	keyManager    KeyManager
 	relayerClient RelayChannel
+	enableRelay   bool
 
 	// passThroughCh receives non-STUN packets forwarded by FilteringUDPMux (v4).
 	// makeReceiveIPv4 reads from here instead of the raw socket.
@@ -81,6 +82,7 @@ type BindConfig struct {
 	PassThrough  <-chan PassThroughPacket // non-STUN v4 packets from FilteringUDPMux
 	PassThrough6 <-chan PassThroughPacket // non-STUN v6 packets from FilteringUDPMux (v6)
 	RelayClient  RelayChannel
+	EnableRelay  bool
 	KeyManager   KeyManager
 }
 
@@ -93,6 +95,7 @@ func NewBind(cfg *BindConfig) *DefaultBind {
 		passThrough6Ch: cfg.PassThrough6,
 		keyManager:     cfg.KeyManager,
 		relayerClient:  cfg.RelayClient,
+		enableRelay:    cfg.EnableRelay,
 		udpAddrPool: sync.Pool{
 			New: func() any {
 				return &net.UDPAddr{
@@ -263,7 +266,7 @@ func (b *DefaultBind) Open(uport uint16) ([]conn.ReceiveFunc, uint16, error) {
 		return nil, 0, syscall.EAFNOSUPPORT
 	}
 
-	if config.Conf.EnableRelay {
+	if b.relayerClient != nil && (b.enableRelay || config.Conf.EnableRelay) {
 		fns = append(fns, b.relayerClient.ReceiveFunc())
 	}
 

@@ -22,7 +22,7 @@ import (
 	"github.com/alatticeio/lattice/internal/agent/infra"
 	"github.com/alatticeio/lattice/internal/agent/log"
 	"github.com/alatticeio/lattice/internal/server/dto"
-	"github.com/alatticeio/lattice/internal/server/transport"
+	"github.com/alatticeio/lattice/internal/dataplane/transport"
 	"github.com/alatticeio/lattice/pkg/utils"
 	"os"
 	"runtime"

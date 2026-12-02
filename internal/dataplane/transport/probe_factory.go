@@ -47,8 +47,10 @@ type ProbeFactory struct {
 
 	log *log.Logger
 
-	peerManager *infra.PeerManager
-	showLog     bool
+	peerManager   *infra.PeerManager
+	showLog       bool
+	enableRelay   bool
+	stunServerURL string
 
 	FilteringMux  *infra.FilteringUDPMux
 	FilteringMux6 *infra.FilteringUDPMux
@@ -66,8 +68,10 @@ type ProbeFactoryConfig struct {
 	// GetPeerStats returns the WireGuard handshake time and received-byte
 	// counter for the given peer public key. Used by the liveness ticker to
 	// detect silent peer failures. May be nil (liveness monitoring is disabled).
-	GetPeerStats func(pubKey string) (PeerStats, error)
-	ShowLog      bool
+	GetPeerStats  func(pubKey string) (PeerStats, error)
+	ShowLog       bool
+	EnableRelay   bool
+	StunServerURL string
 }
 
 func NewProbeFactory(cfg *ProbeFactoryConfig) *ProbeFactory {
@@ -79,6 +83,8 @@ func NewProbeFactory(cfg *ProbeFactoryConfig) *ProbeFactory {
 		peerManager:    cfg.PeerManager,
 		getRelay:       cfg.GetRelay,
 		showLog:        cfg.ShowLog,
+		enableRelay:    cfg.EnableRelay,
+		stunServerURL:  cfg.StunServerURL,
 		FilteringMux:   cfg.FilteringMux,
 		FilteringMux6:  cfg.FilteringMux6,
 		getProvisioner: cfg.GetProvisioner,
@@ -594,9 +600,11 @@ func (p *ProbeFactory) NewProbe(remoteId infra.PeerIdentity) (*Probe, error) {
 			OnPeerReceived: onPeerReceived,
 			FilteringMux:   p.FilteringMux,
 			ShowLog:        p.showLog,
+			StunServerURL:  p.stunServerURL,
 			OnRestart:      func() { probe.restart() },
 		})
 	}
+	probe.enableRelay = p.enableRelay
 	probe.newIceDialer = makeIceDialer
 	probe.iceDialer = makeIceDialer()
 	probe.newRelayDialer = makeRelayDialer

@@ -45,7 +45,7 @@ import (
 	"github.com/alatticeio/lattice/internal/agent/infra"
 	agentlog "github.com/alatticeio/lattice/internal/agent/log"
 	"github.com/alatticeio/lattice/internal/overlay6"
-	"github.com/alatticeio/lattice/internal/server/transport"
+	"github.com/alatticeio/lattice/internal/dataplane/transport"
 
 	// Required at build time by gomobile bind (bind glue lives here).
 	_ "golang.org/x/mobile/bind"
@@ -359,7 +359,7 @@ func (e *Engine) currentRoutes(node *latticeagent.Node) (string, error) {
 	}
 
 	var v6 netip.Addr
-	if lp := pm.GetPeer(agentconfig.Conf.AppId); lp != nil {
+	if lp := pm.GetPeer(infra.NormalizeAppID(e.cfg.Name)); lp != nil {
 		v6, _ = overlay6.HostFromAllowedIPs(lp.AllowedIPs)
 	}
 	mode := v6ModeFor(included, v6.IsValid())
@@ -378,10 +378,11 @@ func (e *Engine) currentRoutes(node *latticeagent.Node) (string, error) {
 func (e *Engine) run(ctx context.Context) {
 	e.emit(EventConnecting)
 
-	// The agent internals read these globals for NATS identity and endpoints.
-	agentconfig.Conf.AppId = infra.NormalizeAppID(e.cfg.Name)
-	agentconfig.Conf.ServerUrl = e.cfg.ServerURL
-	agentconfig.Conf.WgPort = 0 // random UDP port inside the NE process
+	// Per-instance config copy so NE sessions don't mutate global agentconfig.Conf.
+	nodeFlags := *agentconfig.Conf
+	nodeFlags.AppId = infra.NormalizeAppID(e.cfg.Name)
+	nodeFlags.ServerUrl = e.cfg.ServerURL
+	nodeFlags.WgPort = 0 // random UDP port inside the NE process
 
 	// Register via NATS: enrollment token + public key → identity (JWT) and
 	// overlay address. Re-registers are idempotent per name, so reconnects
@@ -412,11 +413,11 @@ func (e *Engine) run(ctx context.Context) {
 	}
 	localIP := *peer.Address
 	if peer.RelayURL != "" {
-		agentconfig.Conf.EnableRelay = true
+		nodeFlags.EnableRelay = true
 		// Respect an explicit override (env) — the advertised URL may not be
 		// reachable from this network while an operator-provided one is.
-		if agentconfig.Conf.RelayURL == "" {
-			agentconfig.Conf.RelayURL = peer.RelayURL
+		if nodeFlags.RelayURL == "" {
+			nodeFlags.RelayURL = peer.RelayURL
 		}
 	}
 
@@ -469,7 +470,7 @@ func (e *Engine) run(ctx context.Context) {
 		Logger:             agentlog.GetLogger("lattice-ne"),
 		Port:               0,
 		ShowLog:            true,
-		Flags:              agentconfig.Conf,
+		Flags:              &nodeFlags,
 		CustomTUN:          t,
 		CustomName:         "lattice",
 		CastCommandHandler: castSink,
