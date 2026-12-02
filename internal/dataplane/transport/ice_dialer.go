@@ -62,6 +62,7 @@ type iceDialer struct {
 	gatherOnce        sync.Once // guards the single GatherCandidates() call
 	closed            atomic.Bool
 	showLog           bool
+	stunServerURL     string
 	getLocalPeer      func() *infra.Peer
 	onPeerReceived    func(peer infra.Peer)
 	onRestart         func() // called when a SYN arrives on a closed dialer (remote peer restarted)
@@ -105,7 +106,8 @@ type ICEDialerConfig struct {
 	// updates (Address, AllowedIPs) are always reflected in SYN/ACK peer info.
 	GetLocalPeer   func() *infra.Peer
 	OnPeerReceived func(peer infra.Peer)
-	ShowLog        bool
+	ShowLog       bool
+	StunServerURL string
 	// OnRestart is called when a SYN arrives on an already-closed dialer,
 	// indicating the remote peer restarted. Mirrors the Relay dialer pattern.
 	OnRestart func()
@@ -373,6 +375,7 @@ func NewIceDialer(cfg *ICEDialerConfig) infra.Dialer {
 		filteringMux:   cfg.FilteringMux,
 		filteringMux6:  cfg.FilteringMux6,
 		showLog:        cfg.ShowLog,
+		stunServerURL:  cfg.StunServerURL,
 		getLocalPeer:   cfg.GetLocalPeer,
 		onPeerReceived: cfg.OnPeerReceived,
 		onRestart:      cfg.OnRestart,
@@ -596,9 +599,10 @@ func networkTypesFor(mux6 *infra.FilteringUDPMux) []ice.NetworkType {
 
 // iceAgentOpts carries the per-dialer behaviors handed to newICEAgent.
 type iceAgentOpts struct {
-	mux     *infra.FilteringUDPMux
-	mux6    *infra.FilteringUDPMux // nil when IPv6 unavailable
-	showLog bool
+	mux           *infra.FilteringUDPMux
+	mux6          *infra.FilteringUDPMux // nil when IPv6 unavailable
+	showLog       bool
+	stunServerURL string
 	// onCandidate is called for every gathered local candidate (nil at the
 	// end of gathering, mirroring pion semantics).
 	onCandidate func(ice.Candidate)
@@ -635,12 +639,16 @@ func newICEAgent(o iceAgentOpts) (*ice.Agent, error) {
 	// path if the remote is reachable at all.
 	disconnectedTimeout := 10 * time.Second
 	failedTimeout := 15 * time.Second
+	urls := stunURIsFn()
+	if o.stunServerURL != "" {
+		urls = stunURIsWithAddr(o.stunServerURL)
+	}
 	iceAgent, err := ice.NewAgentWithOptions(
 		ice.WithInterfaceFilter(infra.ICEInterfaceAllowed),
 		ice.WithUDPMux(udpMuxFor(o.mux, o.mux6)),
 		ice.WithUDPMuxSrflx(o.mux.UDPMuxSrflx()),
 		ice.WithNetworkTypes(networkTypesFor(o.mux6)),
-		ice.WithUrls(stunURIsFn()),
+		ice.WithUrls(urls),
 		ice.WithLoggerFactory(f),
 		ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost, ice.CandidateTypeServerReflexive}),
 		ice.WithDisconnectedTimeout(disconnectedTimeout),
@@ -673,9 +681,10 @@ func newICEAgent(o iceAgentOpts) (*ice.Agent, error) {
 
 func (i *iceDialer) getAgent(remoteId infra.PeerIdentity) (*ice.Agent, error) {
 	return newICEAgent(iceAgentOpts{
-		mux:     i.filteringMux,
-		mux6:    i.filteringMux6,
-		showLog: i.showLog,
+		mux:           i.filteringMux,
+		mux6:          i.filteringMux6,
+		showLog:       i.showLog,
+		stunServerURL: i.stunServerURL,
 		onCandidate: func(candidate ice.Candidate) {
 			if candidate == nil {
 				return
@@ -854,6 +863,10 @@ var defaultSTUNServers = []struct {
 // stunURIs builds the STUN server list: the configured server first (if any),
 // then the defaults, deduplicated.
 func stunURIs() []*stun.URI {
+	return stunURIsWithAddr(agentconfig.Conf.StunServerURL)
+}
+
+func stunURIsWithAddr(addr string) []*stun.URI {
 	var uris []*stun.URI
 	add := func(host string, port int) {
 		if host == "" {
@@ -867,7 +880,7 @@ func stunURIs() []*stun.URI {
 		uris = append(uris, &stun.URI{Scheme: stun.SchemeTypeSTUN, Host: host, Port: port})
 	}
 
-	if addr := agentconfig.Conf.StunServerURL; addr != "" {
+	if addr != "" {
 		host, portStr, err := net.SplitHostPort(addr)
 		if err == nil && host != "" {
 			port, perr := strconv.Atoi(portStr)

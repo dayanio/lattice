@@ -53,6 +53,7 @@ type Probe struct {
 	// Factory funcs for creating fresh dialers on restart.
 	newIceDialer   func() infra.Dialer
 	newRelayDialer func() infra.Dialer
+	enableRelay    bool
 
 	// onBeforeRestart is called before rebuilding dialers to clean up
 	// stale WireGuard peer state.
@@ -413,10 +414,14 @@ func (p *Probe) onFailure(err error) {
 	time.AfterFunc(10*time.Second, p.restart)
 }
 
+func (p *Probe) relayEnabled() bool {
+	return p.enableRelay || config.Conf.EnableRelay
+}
+
 // discover races ICE and Relay dialers concurrently.
 func (p *Probe) discover(ctx context.Context) (infra.Transport, error) {
 	dialerCount := 1
-	if config.Conf.EnableRelay {
+	if p.relayEnabled() {
 		dialerCount = 2
 	}
 
@@ -459,7 +464,7 @@ func (p *Probe) discover(ctx context.Context) (infra.Transport, error) {
 		}
 	}()
 
-	if config.Conf.EnableRelay {
+	if p.relayEnabled() {
 		go func() {
 			defer racers.Done()
 			p.log.Debug("Starting relay dialer", "remoteId", p.remoteId)
@@ -503,7 +508,7 @@ func (p *Probe) discover(ctx context.Context) (infra.Transport, error) {
 	for {
 		select {
 		case t := <-result:
-			if t.Type() == infra.Relay && config.Conf.EnableRelay {
+			if t.Type() == infra.Relay && p.relayEnabled() {
 				select {
 				case iceT := <-result:
 					_ = t.Close()

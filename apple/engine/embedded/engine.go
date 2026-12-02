@@ -88,9 +88,12 @@ func (e *EmbeddedEngine) PrivateKey() string {
 // plane over a gVisor netstack (via lattice-shim's Server), and blocks
 // until ctx is cancelled or an unrecoverable error occurs.
 func (e *EmbeddedEngine) Start(ctx context.Context) error {
-	agentconfig.Conf.AppId = infra.NormalizeAppID(e.cfg.Name)
-	agentconfig.Conf.ServerUrl = e.cfg.ServerURL
-	agentconfig.Conf.WgPort = 0
+	// Per-instance config copy so multiple EmbeddedEngine instances in one
+	// process never race on global agentconfig.Conf.
+	nodeFlags := *agentconfig.Conf
+	nodeFlags.AppId = infra.NormalizeAppID(e.cfg.Name)
+	nodeFlags.ServerUrl = e.cfg.ServerURL
+	nodeFlags.WgPort = 0
 
 	e.mu.Lock()
 	privKey := e.privKey
@@ -115,9 +118,9 @@ func (e *EmbeddedEngine) Start(ctx context.Context) error {
 	}
 	overlayIP := *peer.Address
 	if peer.RelayURL != "" {
-		agentconfig.Conf.EnableRelay = true
-		if agentconfig.Conf.RelayURL == "" {
-			agentconfig.Conf.RelayURL = peer.RelayURL
+		nodeFlags.EnableRelay = true
+		if nodeFlags.RelayURL == "" {
+			nodeFlags.RelayURL = peer.RelayURL
 		}
 	}
 
@@ -131,7 +134,7 @@ func (e *EmbeddedEngine) Start(ctx context.Context) error {
 		Logger:             agentlog.GetLogger("lattice-embedded"),
 		Port:               0,
 		ShowLog:            true,
-		Flags:              agentconfig.Conf,
+		Flags:              &nodeFlags,
 		CustomTUN:          tunDevice,
 		CustomName:         e.cfg.Name,
 		CurrentPeer:        peer,

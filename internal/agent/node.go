@@ -37,7 +37,7 @@ import (
 	"github.com/alatticeio/lattice/internal/relay"
 	ctrclient "github.com/alatticeio/lattice/internal/server/client"
 	"github.com/alatticeio/lattice/internal/server/nats"
-	"github.com/alatticeio/lattice/internal/server/transport"
+	"github.com/alatticeio/lattice/internal/dataplane/transport"
 	"net"
 	"net/http"
 	"strings"
@@ -250,6 +250,11 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 		privateKey wgtypes.Key
 	)
 
+	flags := cfg.Flags
+	if flags == nil {
+		flags = config.Conf
+	}
+
 	// ── Phase 1: Network foundation ──────────────────────────────────────────
 
 	node = new(Node)
@@ -306,22 +311,22 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// Guard on SignalingURL (the operator-provided value), NOT GetSignalingURL()
 	// — the runtime-discovered cache must never suppress a fresh discovery on
 	// a later engine (re)start within the same process.
-	if config.Conf.SignalingURL == "" {
+	if flags.SignalingURL == "" {
 		var d discoveryResult
-		d, err = discoverWithRetry(ctx, config.Conf.ServerUrl)
+		d, err = discoverWithRetry(ctx, flags.ServerUrl)
 		if err != nil {
 			return nil, fmt.Errorf("NATS discovery failed: %w", err)
 		}
-		config.Conf.SetSignalingURL(d.NatsURL)
+		flags.SetSignalingURL(d.NatsURL)
 		log.GetLogger("node").Info("Discovered NATS URL", "url", d.NatsURL)
-		if d.StunURL != "" && config.Conf.StunServerURL == "" {
-			config.Conf.StunServerURL = d.StunURL
+		if d.StunURL != "" && flags.StunServerURL == "" {
+			flags.StunServerURL = d.StunURL
 			log.GetLogger("node").Info("Discovered STUN URL", "url", d.StunURL)
 		}
 		// Apply server global enforcer_mode default if CLI hasn't overridden it.
-		if config.Conf.EnforcerMode == "" || config.Conf.EnforcerMode == "auto" {
+		if flags.EnforcerMode == "" || flags.EnforcerMode == "auto" {
 			if d.EnforcerMode != "" {
-				config.Conf.EnforcerMode = d.EnforcerMode
+				flags.EnforcerMode = d.EnforcerMode
 				log.GetLogger("node").Info("Discovered enforcer mode", "mode", d.EnforcerMode)
 			}
 		}
@@ -329,7 +334,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 
 	// NATS signal service: exchanges ICE signaling messages (SYN/ACK/Offer/Answer)
 	// with the control plane and remote peers.
-	natsSignalService, err := nats.NewNatsService(ctx, config.Conf.AppId, "client", config.Conf.GetSignalingURL())
+	natsSignalService, err := nats.NewNatsService(ctx, flags.AppId, "client", flags.GetSignalingURL())
 	if err != nil {
 		return nil, err
 	}
@@ -402,12 +407,12 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// Apply user personal enforcer_mode from registration response.
 	// Overrides discovery default.
 	if node.current.EnforcerMode != "" {
-		config.Conf.EnforcerMode = node.current.EnforcerMode
+		flags.EnforcerMode = node.current.EnforcerMode
 		log.GetLogger("node").Info("Enforcer mode from user setting", "mode", node.current.EnforcerMode)
 	}
 	// Ensure non-empty before selector runs.
-	if config.Conf.EnforcerMode == "" {
-		config.Conf.EnforcerMode = "auto"
+	if flags.EnforcerMode == "" {
+		flags.EnforcerMode = "auto"
 	}
 
 	// KeyManager holds the WireGuard private key and exposes it to the Bind
@@ -423,6 +428,8 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// local peer info during ICE negotiation.
 	node.manager.peerManager.AddPeer(node.current.AppID, node.current)
 
+	enableRelay := flags.EnableRelay || node.current.RelayURL != ""
+
 	// ProbeFactory manages the lifecycle of per-peer connection probes (ICE
 	// hole-punching, Relay relay fallback). GetProvisioner and GetOnMessage are
 	// closures that capture the node pointer: they resolve lazily at call time
@@ -435,6 +442,8 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 		FilteringMux:  filteringMux,
 		FilteringMux6: filteringMux6,
 		ShowLog:       cfg.ShowLog,
+		EnableRelay:   enableRelay,
+		StunServerURL: flags.StunServerURL,
 		GetProvisioner: func() provision.Provisioner {
 			return node.provisioner
 		},
@@ -469,11 +478,11 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// Relay engages when flagged or when the netmap carries a relay URL —
 	// standalone stamps one into every peer so NATed topologies (containers)
 	// can fall back to the relay without operator flags.
-	if cfg.Flags.EnableRelay || node.current.RelayURL != "" {
-		if cfg.Flags.RelayQuicURL != "" {
-			relayChan, err = relay.NewQUICClient(ctx, localIdentity.ID(), cfg.Flags.RelayQuicURL, privateKey, node.probeFactory.Handle)
+	if enableRelay {
+		if flags.RelayQuicURL != "" {
+			relayChan, err = relay.NewQUICClient(ctx, localIdentity.ID(), flags.RelayQuicURL, privateKey, node.probeFactory.Handle)
 		} else {
-			relayURL := resolveRelayURL(cfg.Flags.RelayURL, node.current.RelayURL)
+			relayURL := resolveRelayURL(flags.RelayURL, node.current.RelayURL)
 
 			if relayURL != "" {
 				// probeFactory.Handle is passed directly: probeFactory already exists
@@ -486,11 +495,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 		}
 		node.relayClient = relayChan
 		if relayChan != nil {
-			// The ICE/Relay race and the bind's relay receive path are gated on
-			// this flag; a relay client that exists but is never raced or
-			// read leaves NATed peers with no fallback (same as the Apple
-			// engine, which sets it whenever the server advertises a relay).
-			config.Conf.EnableRelay = true
+			flags.EnableRelay = true
 		}
 	}
 
@@ -513,6 +518,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 		V4Conn:       v4conn,
 		V6Conn:       v6conn,
 		RelayClient:  relayChan,
+		EnableRelay:  flags.EnableRelay,
 		KeyManager:   node.manager.keyManager,
 	})
 

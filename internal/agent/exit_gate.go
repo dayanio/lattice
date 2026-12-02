@@ -17,7 +17,7 @@ package agent
 import (
 	"time"
 
-	"github.com/alatticeio/lattice/internal/server/transport"
+	"github.com/alatticeio/lattice/internal/dataplane/transport"
 )
 
 // FailOpenPathStall is how long the exit provider's data path may show no
