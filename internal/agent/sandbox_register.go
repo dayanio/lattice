@@ -23,7 +23,6 @@ import (
 
 	"github.com/alatticeio/lattice/internal/agent/infra"
 	"github.com/alatticeio/lattice/internal/server/dto"
-	managementnats "github.com/alatticeio/lattice/internal/server/nats"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -67,9 +66,9 @@ func RegisterSandboxViaNATSNotify(
 		return nil, fmt.Errorf("discover NATS: %w", err)
 	}
 
-	natsClient, err := managementnats.NewNatsService(ctx, agentName, "sandbox", natsURL)
+	natsClient, err := dialSignalService(ctx, agentName, "sandbox", natsURL, enrollmentToken)
 	if err != nil {
-		return nil, fmt.Errorf("NATS connect: %w", err)
+		return nil, fmt.Errorf("signaling connect: %w", err)
 	}
 	defer func() { _ = natsClient.Close() }()
 
@@ -112,9 +111,9 @@ func ResumeSandboxViaNATS(
 		return nil, fmt.Errorf("discover NATS: %w", err)
 	}
 
-	natsClient, err := managementnats.NewNatsService(ctx, agentName, "sandbox", natsURL)
+	natsClient, err := dialSignalService(ctx, agentName, "sandbox", natsURL, agentJWT)
 	if err != nil {
-		return nil, fmt.Errorf("NATS connect: %w", err)
+		return nil, fmt.Errorf("signaling connect: %w", err)
 	}
 	defer func() { _ = natsClient.Close() }()
 

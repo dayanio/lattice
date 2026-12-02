@@ -23,7 +23,6 @@ import (
 
 	"github.com/alatticeio/lattice/internal/agent/config"
 	"github.com/alatticeio/lattice/internal/agent/controller"
-	internalnats "github.com/alatticeio/lattice/internal/agent/nats"
 	"github.com/alatticeio/lattice/internal/db"
 	"github.com/alatticeio/lattice/internal/reconcile"
 	"github.com/alatticeio/lattice/internal/relay"
@@ -34,8 +33,6 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-const embeddedNATSPort = 4222
-
 func runLatticed(flags *config.Config) error {
 	// 1. Create a global context that responds to system signals (Ctrl+C)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -45,14 +42,7 @@ func runLatticed(flags *config.Config) error {
 
 	fmt.Println("Latticed is starting all-in-one mode...")
 
-	// 2. Start the embedded NATS (infrastructure); natsReady closes after NATS is ready
-	natsReady := make(chan struct{})
-	g.Go(func() error {
-		fmt.Println("Starting embedded NATS server...")
-		return internalnats.RunEmbedded(ctx, embeddedNATSPort, natsReady)
-	})
-
-	// 3. Initialize the database (SQLite open-source default, MariaDB for production)
+	// 2. Initialize the database (SQLite open-source default, MariaDB for production)
 	fmt.Println("Initializing storage...")
 	st, err := db.NewStore(flags)
 	if err != nil {
@@ -108,18 +98,9 @@ func runLatticed(flags *config.Config) error {
 		})
 	}
 
-	// 5. Wait for NATS to be ready before starting management
+	// 4. Start management API + in-memory /ws/signal hub (no embedded NATS required).
 	g.Go(func() error {
-		select {
-		case <-natsReady:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		fmt.Println("Starting Lattice Manager...")
-		// In all-in-one mode, if the user has not configured signaling-url, use the embedded NATS address
-		if flags.SignalingURL == "" {
-			flags.SignalingURL = fmt.Sprintf("nats://localhost:%d", embeddedNATSPort)
-		}
+		fmt.Println("Starting Lattice Manager (with /ws/signal)...")
 		return management.Start(flags)
 	})
 

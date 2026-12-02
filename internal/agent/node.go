@@ -54,7 +54,16 @@ var (
 	_ infra.NodeInterface = (*Node)(nil)
 )
 
-// discoverNATSURLOnly is a convenience wrapper that returns only the NATS URL.
+// dialSignalService connects to the configured signaling endpoint, selecting
+// WebSocket (/ws/signal) for ws:// or wss:// URLs and NATS otherwise.
+func dialSignalService(ctx context.Context, name, role, sigURL, token string) (infra.SignalService, error) {
+	if strings.HasPrefix(sigURL, "ws://") || strings.HasPrefix(sigURL, "wss://") {
+		return wssignal.NewClient(ctx, sigURL, token)
+	}
+	return nats.NewNatsService(ctx, name, role, sigURL)
+}
+
+// discoverNATSURLOnly is a convenience wrapper that returns only the signaling URL.
 // Used by sandbox_register.go which does not need the STUN address.
 //
 // An explicit override (LATTICE_SIGNALING_URL / config signaling-url) wins
@@ -76,18 +85,19 @@ func discoverNATSURLOnly(ctx context.Context, serverURL string) (string, error) 
 	return d.NatsURL, nil
 }
 
-// errDiscoveryEmpty means the server answered but advertised no NATS URL.
-var errDiscoveryEmpty = errors.New("discovery endpoint returned empty nats_url")
+// errDiscoveryEmpty means the server answered but advertised no signaling URL.
+var errDiscoveryEmpty = errors.New("discovery endpoint returned empty signaling url")
 
 // discoveryResult holds the URLs returned by the server's /api/v1/discovery endpoint.
 type discoveryResult struct {
-	NatsURL      string
+	NatsURL      string // preferred signaling URL (ws_signal_url when advertised, else nats_url)
 	StunURL      string // empty when server does not advertise a STUN address
 	EnforcerMode string // server global default for enforcer mode
 }
 
-// discover fetches NATS and STUN URLs from the server's discovery endpoint.
-// Returns an error if the server is unreachable or the response is malformed.
+// discover fetches signaling and STUN URLs from the server's discovery endpoint.
+// Prefers ws_signal_url (443-friendly /ws/signal) when advertised, falling back
+// to nats_url for older servers.
 func discover(ctx context.Context, serverURL string) (discoveryResult, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL+"/api/v1/discovery", nil)
 	if err != nil {
@@ -102,6 +112,7 @@ func discover(ctx context.Context, serverURL string) (discoveryResult, error) {
 	var envelope struct {
 		Data struct {
 			NatsURL      string `json:"nats_url"`
+			WSSignalURL  string `json:"ws_signal_url"`
 			StunURL      string `json:"stun_url"`
 			EnforcerMode string `json:"enforcer_mode"`
 		} `json:"data"`
@@ -109,11 +120,15 @@ func discover(ctx context.Context, serverURL string) (discoveryResult, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		return discoveryResult{}, fmt.Errorf("decoding discovery response: %w", err)
 	}
-	if envelope.Data.NatsURL == "" {
+	sigURL := envelope.Data.WSSignalURL
+	if sigURL == "" {
+		sigURL = envelope.Data.NatsURL
+	}
+	if sigURL == "" {
 		return discoveryResult{}, errDiscoveryEmpty
 	}
 	return discoveryResult{
-		NatsURL:      envelope.Data.NatsURL,
+		NatsURL:      sigURL,
 		StunURL:      envelope.Data.StunURL,
 		EnforcerMode: envelope.Data.EnforcerMode,
 	}, nil
@@ -336,13 +351,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// Signal service: exchanges ICE signaling messages (SYN/ACK/Offer/Answer)
 	// with the control plane and remote peers. Selects WebSocket (/ws/signal)
 	// when signalingURL uses ws:// or wss://, otherwise NATS.
-	var natsSignalService infra.SignalService
-	sigURL := flags.GetSignalingURL()
-	if strings.HasPrefix(sigURL, "ws://") || strings.HasPrefix(sigURL, "wss://") {
-		natsSignalService, err = wssignal.NewClient(ctx, sigURL, cfg.Token)
-	} else {
-		natsSignalService, err = nats.NewNatsService(ctx, flags.AppId, "client", sigURL)
-	}
+	natsSignalService, err := dialSignalService(ctx, flags.AppId, "client", flags.GetSignalingURL(), cfg.Token)
 	if err != nil {
 		return nil, err
 	}

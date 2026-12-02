@@ -26,6 +26,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -33,9 +34,11 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/alatticeio/lattice/internal/agent/infra"
+	wssignal "github.com/alatticeio/lattice/internal/signal/ws"
 	natsgo "github.com/nats-io/nats.go"
 	wgtypes "golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -88,6 +91,23 @@ func main() {
 			os.Exit(2)
 		}
 		subject = fmt.Sprintf("lattice.cast.%s.cmd", infra.FromKey(key))
+	}
+
+	if strings.HasPrefix(*natsURL, "ws://") || strings.HasPrefix(*natsURL, "wss://") {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		wsClient, err := wssignal.NewClient(ctx, *natsURL, "")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "castcmd: connect %s: %v\n", *natsURL, err)
+			os.Exit(1)
+		}
+		defer wsClient.Close()
+		if err := wsClient.Publish(ctx, subject, payload); err != nil {
+			fmt.Fprintf(os.Stderr, "castcmd: publish: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("published via ws to %s: %s\n", subject, payload)
+		return
 	}
 
 	nc, err := natsgo.Connect(*natsURL, natsgo.Timeout(10*time.Second))
