@@ -1,6 +1,6 @@
 name: "Pull Request Labeler"
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 permissions:
   # actions/labeler@v5 无 checkout 步骤时经 API 拉取 .github/labeler.yml，
