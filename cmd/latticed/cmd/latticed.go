@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/alatticeio/lattice/internal/agent/config"
-	"github.com/alatticeio/lattice/internal/agent/controller"
 	"github.com/alatticeio/lattice/internal/db"
 	"github.com/alatticeio/lattice/internal/reconcile"
 	"github.com/alatticeio/lattice/internal/relay"
@@ -93,8 +92,7 @@ func runLatticed(flags *config.Config) error {
 		})
 	} else {
 		g.Go(func() error {
-			fmt.Println("Starting Lattice Controllers...")
-			return controller.Start(flags)
+			return startK8sControllers(flags)
 		})
 	}
 
