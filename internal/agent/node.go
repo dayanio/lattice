@@ -504,7 +504,11 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 			if relayURL != "" {
 				// probeFactory.Handle is passed directly: probeFactory already exists
 				// at this point so no closure is needed on this side of the circular dep.
-				relayChan, err = relay.NewTCPClient(ctx, localIdentity.ID(), relayURL, privateKey, node.probeFactory.Handle)
+				if strings.HasPrefix(relayURL, "ws://") || strings.HasPrefix(relayURL, "wss://") {
+					relayChan, err = relay.NewWSClient(ctx, localIdentity.ID(), relayURL, privateKey, node.probeFactory.Handle)
+				} else {
+					relayChan, err = relay.NewTCPClient(ctx, localIdentity.ID(), relayURL, privateKey, node.probeFactory.Handle)
+				}
 			}
 		}
 		if err != nil {
