@@ -26,6 +26,7 @@ import (
 	"github.com/alatticeio/lattice/internal/db"
 	"github.com/alatticeio/lattice/internal/license"
 	"github.com/alatticeio/lattice/internal/monitor"
+	"github.com/alatticeio/lattice/internal/relay"
 	"github.com/alatticeio/lattice/internal/server/auth"
 	"github.com/alatticeio/lattice/internal/server/controller"
 	"github.com/alatticeio/lattice/internal/server/dto"
@@ -51,11 +52,12 @@ type Handler func(data []byte) ([]byte, error)
 // Server is the main server struct.
 type Server struct {
 	*gin.Engine
-	logger *log.Logger
-	listen string
-	nats   infra.SignalService
-	wsHub  *wssignal.Hub
-	cfg    *config.Config
+	logger  *log.Logger
+	listen  string
+	nats    infra.SignalService
+	wsHub   *wssignal.Hub
+	wsRelay *relay.WSServer
+	cfg     *config.Config
 
 	client            *resource.Client
 	manager           manager.Manager
@@ -326,6 +328,7 @@ func NewServer(ctx context.Context, serverConfig *ServerConfig) (*Server, error)
 		listen:                        cfg.Listen,
 		nats:                          signal,
 		wsHub:                         wsHub,
+		wsRelay:                       relay.NewWSServer(relay.NewSessionManager(), cfg.RelayAuthToken, cfg.RelayRequirePeerAuth),
 		manager:                       mgr,
 		cacheReady:                    cacheReady,
 		client:                        client,

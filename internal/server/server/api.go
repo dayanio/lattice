@@ -171,8 +171,9 @@ func (s *Server) apiRouter() error {
 	// Discovery — no auth required; returns NATS and WebSocket signaling URLs.
 	api.GET("/discovery", s.handleDiscovery())
 
-	// WebSocket signaling endpoint (/ws/signal) — 443/reverse-proxy friendly.
+	// WebSocket signaling & relay endpoints (/ws/signal, /ws/relay) — 443/reverse-proxy friendly.
 	s.GET("/ws/signal", s.handleSignalWS())
+	s.GET("/ws/relay", s.handleRelayWS())
 
 	// Public install script — served without authentication.
 	s.GET("/install.sh", installScriptHandler())
@@ -448,16 +449,29 @@ func (s *Server) handleDiscovery() gin.HandlerFunc {
 			wsScheme = "wss"
 		}
 		wsSignalURL := ""
+		wsRelayURL := ""
 		if c.Request.Host != "" {
 			wsSignalURL = wsScheme + "://" + c.Request.Host + "/ws/signal"
+			wsRelayURL = wsScheme + "://" + c.Request.Host + "/ws/relay"
 		}
 
 		resp.OK(c, gin.H{
 			"nats_url":      natsURL,
 			"ws_signal_url": wsSignalURL,
+			"ws_relay_url":  wsRelayURL,
 			"stun_url":      stunURL,
 			"enforcer_mode": enforcerMode,
 		})
+	}
+}
+
+func (s *Server) handleRelayWS() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s.wsRelay == nil {
+			c.AbortWithStatus(http.StatusServiceUnavailable)
+			return
+		}
+		s.wsRelay.ServeHTTP(c.Writer, c.Request)
 	}
 }
 
