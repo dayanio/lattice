@@ -91,6 +91,7 @@ var errDiscoveryEmpty = errors.New("discovery endpoint returned empty signaling 
 // discoveryResult holds the URLs returned by the server's /api/v1/discovery endpoint.
 type discoveryResult struct {
 	NatsURL      string // preferred signaling URL (ws_signal_url when advertised, else nats_url)
+	WSRelayURL   string // optional 443-friendly /ws/relay fallback URL
 	StunURL      string // empty when server does not advertise a STUN address
 	EnforcerMode string // server global default for enforcer mode
 }
@@ -113,6 +114,7 @@ func discover(ctx context.Context, serverURL string) (discoveryResult, error) {
 		Data struct {
 			NatsURL      string `json:"nats_url"`
 			WSSignalURL  string `json:"ws_signal_url"`
+			WSRelayURL   string `json:"ws_relay_url"`
 			StunURL      string `json:"stun_url"`
 			EnforcerMode string `json:"enforcer_mode"`
 		} `json:"data"`
@@ -129,6 +131,7 @@ func discover(ctx context.Context, serverURL string) (discoveryResult, error) {
 	}
 	return discoveryResult{
 		NatsURL:      sigURL,
+		WSRelayURL:   envelope.Data.WSRelayURL,
 		StunURL:      envelope.Data.StunURL,
 		EnforcerMode: envelope.Data.EnforcerMode,
 	}, nil
@@ -327,6 +330,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// Guard on SignalingURL (the operator-provided value), NOT GetSignalingURL()
 	// — the runtime-discovered cache must never suppress a fresh discovery on
 	// a later engine (re)start within the same process.
+	var discoveredWSRelayURL string
 	if flags.SignalingURL == "" {
 		var d discoveryResult
 		d, err = discoverWithRetry(ctx, flags.ServerUrl)
@@ -334,6 +338,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 			return nil, fmt.Errorf("NATS discovery failed: %w", err)
 		}
 		flags.SetSignalingURL(d.NatsURL)
+		discoveredWSRelayURL = d.WSRelayURL
 		log.GetLogger("node").Info("Discovered NATS URL", "url", d.NatsURL)
 		if d.StunURL != "" && flags.StunServerURL == "" {
 			flags.StunServerURL = d.StunURL
@@ -445,7 +450,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 	// local peer info during ICE negotiation.
 	node.manager.peerManager.AddPeer(node.current.AppID, node.current)
 
-	enableRelay := flags.EnableRelay || node.current.RelayURL != ""
+	enableRelay := flags.EnableRelay || node.current.RelayURL != "" || discoveredWSRelayURL != ""
 
 	// ProbeFactory manages the lifecycle of per-peer connection probes (ICE
 	// hole-punching, Relay relay fallback). GetProvisioner and GetOnMessage are
@@ -499,7 +504,7 @@ func NewNode(ctx context.Context, cfg *NodeConfig) (*Node, error) {
 		if flags.RelayQuicURL != "" {
 			relayChan, err = relay.NewQUICClient(ctx, localIdentity.ID(), flags.RelayQuicURL, privateKey, node.probeFactory.Handle)
 		} else {
-			relayURL := resolveRelayURL(flags.RelayURL, node.current.RelayURL)
+			relayURL := resolveRelayURLWithFallback(flags.RelayURL, node.current.RelayURL, discoveredWSRelayURL, flags.ServerUrl)
 
 			if relayURL != "" {
 				// probeFactory.Handle is passed directly: probeFactory already exists
