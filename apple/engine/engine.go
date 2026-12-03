@@ -44,8 +44,8 @@ import (
 	agentconfig "github.com/alatticeio/lattice/internal/agent/config"
 	"github.com/alatticeio/lattice/internal/agent/infra"
 	agentlog "github.com/alatticeio/lattice/internal/agent/log"
-	"github.com/alatticeio/lattice/internal/overlay6"
 	"github.com/alatticeio/lattice/internal/dataplane/transport"
+	"github.com/alatticeio/lattice/internal/overlay6"
 
 	// Required at build time by gomobile bind (bind glue lives here).
 	_ "golang.org/x/mobile/bind"

@@ -28,6 +28,11 @@ func (f *notifyFakeSignal) Request(_ context.Context, _, _ string, _ []byte) ([]
 	return nil, nil
 }
 func (f *notifyFakeSignal) Service(_, _ string, _ func([]byte) ([]byte, error)) {}
+func (f *notifyFakeSignal) Subscribe(_ string, _ infra.SignalHandler) error     { return nil }
+func (f *notifyFakeSignal) SubscribeRaw(_ string, _ func()) error               { return nil }
+func (f *notifyFakeSignal) SubscribeRawPayload(_ string, _ func([]byte)) error  { return nil }
+func (f *notifyFakeSignal) Connected() bool                                     { return true }
+func (f *notifyFakeSignal) SetReconnectedHandler(_ func())                      {}
 func (f *notifyFakeSignal) Flush() error                                        { return nil }
 func (f *notifyFakeSignal) Close() error                                        { return nil }
 func (f *notifyFakeSignal) Publish(_ context.Context, subject string, _ []byte) error {

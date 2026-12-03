@@ -5,28 +5,25 @@ import (
 	"fmt"
 	"time"
 
-	promapi "github.com/prometheus/client_golang/api"
-	"github.com/prometheus/client_golang/api/prometheus/v1"
-	"github.com/prometheus/common/model"
-
 	"github.com/alatticeio/lattice/internal/monitor/template"
+	"github.com/alatticeio/lattice/pkg/utils/vm"
 )
 
 // VMAdapter implements Adapter using VictoriaMetrics PromQL API.
 type VMAdapter struct {
-	api       v1.API
+	api       *vm.Client
 	baseURL   string
 	templates *template.TemplateRegistry
 }
 
 // NewVMAdapter creates a new VMAdapter.
 func NewVMAdapter(baseURL string, templates *template.TemplateRegistry) (*VMAdapter, error) {
-	client, err := promapi.NewClient(promapi.Config{Address: baseURL})
+	client, err := vm.NewClient(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("create prometheus client: %w", err)
+		return nil, fmt.Errorf("create vm client: %w", err)
 	}
 	return &VMAdapter{
-		api:       v1.NewAPI(client),
+		api:       client,
 		baseURL:   baseURL,
 		templates: templates,
 	}, nil
@@ -84,13 +81,13 @@ func (a *VMAdapter) QueryRange(ctx context.Context, req *QueryRangeRequest) (*Qu
 		return nil, err
 	}
 
-	r := v1.Range{Start: req.Start, End: req.End, Step: req.Step}
+	r := vm.Range{Start: req.Start, End: req.End, Step: req.Step}
 	val, _, err := a.api.QueryRange(ctx, promql, r)
 	if err != nil {
 		return nil, fmt.Errorf("VM range query error: %w", err)
 	}
 
-	matrix, ok := val.(model.Matrix)
+	matrix, ok := val.(vm.Matrix)
 	if !ok {
 		return nil, fmt.Errorf("expected Matrix, got %T", val)
 	}
@@ -99,13 +96,13 @@ func (a *VMAdapter) QueryRange(ctx context.Context, req *QueryRangeRequest) (*Qu
 	for _, stream := range matrix {
 		labels := make(map[string]string)
 		for k, v := range stream.Metric {
-			labels[string(k)] = string(v)
+			labels[k] = v
 		}
 		values := make([]DataPoint, 0, len(stream.Values))
 		for _, pair := range stream.Values {
 			values = append(values, DataPoint{
 				Timestamp: pair.Timestamp.Unix(),
-				Value:     float64(pair.Value),
+				Value:     pair.Value,
 			})
 		}
 		series = append(series, Series{Labels: labels, Values: values})
@@ -114,19 +111,19 @@ func (a *VMAdapter) QueryRange(ctx context.Context, req *QueryRangeRequest) (*Qu
 	return &QueryRangeResult{Series: series}, nil
 }
 
-func parseVMValue(val model.Value, resultType string) (*QueryResult, error) {
+func parseVMValue(val vm.Value, resultType string) (*QueryResult, error) {
 	switch resultType {
 	case "scalar":
-		vec, ok := val.(model.Vector)
+		vec, ok := val.(vm.Vector)
 		if !ok || len(vec) == 0 {
 			return &QueryResult{Type: "instant", Scalar: &ScalarResult{Timestamp: time.Now().Unix()}}, nil
 		}
 		return &QueryResult{
 			Type:   "instant",
-			Scalar: &ScalarResult{Value: float64(vec[0].Value), Timestamp: vec[0].Timestamp.Unix()},
+			Scalar: &ScalarResult{Value: vec[0].Value, Timestamp: vec[0].Timestamp.Unix()},
 		}, nil
 	case "table":
-		vec, ok := val.(model.Vector)
+		vec, ok := val.(vm.Vector)
 		if !ok {
 			return &QueryResult{Type: "instant", Table: []map[string]any{}}, nil
 		}
@@ -134,23 +131,23 @@ func parseVMValue(val model.Value, resultType string) (*QueryResult, error) {
 		for _, sample := range vec {
 			row := make(map[string]any)
 			for k, v := range sample.Metric {
-				if string(k) == "__name__" {
+				if k == "__name__" {
 					continue
 				}
-				row[string(k)] = string(v)
+				row[k] = v
 			}
-			row["value"] = float64(sample.Value)
+			row["value"] = sample.Value
 			table = append(table, row)
 		}
 		return &QueryResult{Type: "instant", Table: table}, nil
 	default:
-		vec, ok := val.(model.Vector)
+		vec, ok := val.(vm.Vector)
 		if !ok || len(vec) == 0 {
 			return &QueryResult{Type: "instant", Scalar: &ScalarResult{Timestamp: time.Now().Unix()}}, nil
 		}
 		return &QueryResult{
 			Type:   "instant",
-			Scalar: &ScalarResult{Value: float64(vec[0].Value), Timestamp: vec[0].Timestamp.Unix()},
+			Scalar: &ScalarResult{Value: vec[0].Value, Timestamp: vec[0].Timestamp.Unix()},
 		}, nil
 	}
 }

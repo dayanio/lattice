@@ -21,12 +21,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/alatticeio/lattice/internal/agent/infra"
 	"github.com/alatticeio/lattice/internal/server/dto"
+	wssignal "github.com/alatticeio/lattice/internal/signal/ws"
 	"github.com/alatticeio/lattice/pkg/utils/resp"
-	"github.com/nats-io/nats.go"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -35,14 +36,14 @@ import (
 // The full zero-K8s control-plane loop: user → workspace → enrollment
 // token → peer registration → netmap with computed rules → policy
 // distribution → TTL expiry governance. Every step goes through the
-// running latticed's public surfaces (REST + NATS), never the database.
+// running latticed's public surfaces (REST + /ws/signal), never the database.
 var _ = Describe("Standalone control plane", Ordered, func() {
 	var (
 		accessToken string
 		workspaceID string
 		joinToken   string
 		peerToken   string
-		nc          *nats.Conn
+		nc          *wssignal.Client
 	)
 
 	BeforeAll(func() {
@@ -59,13 +60,14 @@ var _ = Describe("Standalone control plane", Ordered, func() {
 		Expect(accessToken).NotTo(BeEmpty(), "login must yield an access token")
 
 		var err error
-		nc, err = nats.Connect(natsURL, nats.Timeout(5*time.Second))
-		Expect(err).NotTo(HaveOccurred(), "connect to embedded NATS failed")
+		wsURL := "ws" + strings.TrimPrefix(serverURL, "http") + "/ws/signal"
+		nc, err = wssignal.NewClient(context.Background(), wsURL, accessToken)
+		Expect(err).NotTo(HaveOccurred(), "connect to /ws/signal failed")
 	})
 
 	AfterAll(func() {
 		if nc != nil {
-			nc.Close()
+			_ = nc.Close()
 		}
 	})
 
@@ -108,11 +110,13 @@ var _ = Describe("Standalone control plane", Ordered, func() {
 			Name: "e2e-node", AppID: "e2e-node-1", Token: joinToken,
 			Platform: "linux", Hostname: "e2e-host", PublicKey: deviceKey.PublicKey().String(),
 		})
-		raw, err := nc.Request("lattice.signals.peer.register", payload, 10*time.Second)
+		reqCtx, reqCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		raw, err := nc.Request(reqCtx, "lattice.signals.peer", "register", payload)
+		reqCancel()
 		Expect(err).NotTo(HaveOccurred(), "register request failed")
 
 		var node infra.Peer
-		Expect(json.Unmarshal(raw.Data, &node)).To(Succeed())
+		Expect(json.Unmarshal(raw, &node)).To(Succeed())
 		Expect(node.Name).To(Equal("e2e-node"))
 		require(node.Address != nil && *node.Address == "10.96.0.2",
 			"first peer should receive 10.96.0.2, got %v", node.Address)
@@ -260,17 +264,19 @@ func require(cond bool, msgFormat string, args ...any) {
 	}
 }
 
-// getNetMap requests the peer's netmap over NATS, failing the spec on error.
-func getNetMap(nc *nats.Conn, appID, token string) *infra.Message {
+// getNetMap requests the peer's netmap over /ws/signal, failing the spec on error.
+func getNetMap(nc *wssignal.Client, appID, token string) *infra.Message {
 	payload, _ := json.Marshal(dto.PeerDto{AppID: appID, Token: token})
-	raw, err := nc.Request("lattice.signals.peer.GetNetMap", payload, 10*time.Second)
+	reqCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	raw, err := nc.Request(reqCtx, "lattice.signals.peer", "GetNetMap", payload)
 	Expect(err).NotTo(HaveOccurred(), "GetNetMap request failed")
 	msg := &infra.Message{}
-	Expect(json.Unmarshal(raw.Data, msg)).To(Succeed())
+	Expect(json.Unmarshal(raw, msg)).To(Succeed())
 	return msg
 }
 
-func netmapHasCIDR(nc *nats.Conn, appID, token, cidr string) bool {
+func netmapHasCIDR(nc *wssignal.Client, appID, token, cidr string) bool {
 	msg := getNetMap(nc, appID, token)
 	for _, tr := range msg.ComputedRules.Egress {
 		for _, ip := range tr.Peers {

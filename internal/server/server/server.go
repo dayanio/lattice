@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	v1alpha1 "github.com/alatticeio/lattice/api/v1alpha1"
 	"github.com/alatticeio/lattice/internal/agent/config"
 	"github.com/alatticeio/lattice/internal/agent/infra"
@@ -38,6 +37,7 @@ import (
 	"github.com/alatticeio/lattice/internal/server/service"
 	serverutils "github.com/alatticeio/lattice/internal/server/utils"
 	wssignal "github.com/alatticeio/lattice/internal/signal/ws"
+	"strings"
 	"sync"
 	"time"
 
