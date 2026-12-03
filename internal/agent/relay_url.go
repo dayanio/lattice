@@ -16,6 +16,7 @@ package agent
 
 import (
 	"net"
+	"net/url"
 	"strings"
 )
 
@@ -46,6 +47,46 @@ func resolveRelayURL(override, advertised string) string {
 		return override + sep + "token=" + tok
 	}
 	return override
+}
+
+// isLoopbackAddress reports whether addr (host:port or URL) points to localhost/loopback.
+func isLoopbackAddress(addr string) bool {
+	if addr == "" {
+		return false
+	}
+	host := ""
+	if strings.Contains(addr, "://") {
+		if u, err := url.Parse(addr); err == nil {
+			host = u.Hostname()
+		}
+	} else {
+		hostPort, _, _ := strings.Cut(addr, "?")
+		if h, _, err := net.SplitHostPort(hostPort); err == nil {
+			host = h
+		} else {
+			host = hostPort
+		}
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// resolveRelayURLWithFallback picks the effective relay URL, falling back to
+// wsFallback (discovered /ws/relay) when no usable relay URL is configured or
+// when a remote server only advertised a loopback relay address (e.g. default
+// 127.0.0.1:6266 in standalone mode).
+func resolveRelayURLWithFallback(override, advertised, wsFallback, serverURL string) string {
+	chosen := resolveRelayURL(override, advertised)
+	if wsFallback == "" {
+		return chosen
+	}
+	if chosen == "" || (override == "" && isLoopbackAddress(chosen) && serverURL != "" && !isLoopbackAddress(serverURL)) {
+		return resolveRelayURL(wsFallback, advertised)
+	}
+	return chosen
 }
 
 // isListenAddress reports whether addr has an empty or wildcard host.

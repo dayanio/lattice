@@ -38,3 +38,32 @@ func TestResolveRelayURL(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveRelayURLWithFallback(t *testing.T) {
+	for name, tc := range map[string]struct{ override, advertised, wsFallback, serverURL, want string }{
+		"empty advertised falls back to ws_relay_url": {
+			"", "", "wss://lattice.example.com/ws/relay", "https://lattice.example.com",
+			"wss://lattice.example.com/ws/relay",
+		},
+		"remote server with loopback advertised falls back to ws_relay_url and inherits token": {
+			"", "127.0.0.1:6266?token=sec", "wss://lattice.example.com/ws/relay", "https://lattice.example.com",
+			"wss://lattice.example.com/ws/relay?token=sec",
+		},
+		"local server keeps loopback advertised": {
+			"", "127.0.0.1:6266", "ws://127.0.0.1:8080/ws/relay", "http://127.0.0.1:8080",
+			"127.0.0.1:6266",
+		},
+		"public advertised tcp relay is kept": {
+			"", "relay.example.com:6266", "wss://lattice.example.com/ws/relay", "https://lattice.example.com",
+			"relay.example.com:6266",
+		},
+		"explicit override always wins": {
+			"127.0.0.1:6266", "127.0.0.1:6266", "wss://lattice.example.com/ws/relay", "https://lattice.example.com",
+			"127.0.0.1:6266",
+		},
+	} {
+		if got := resolveRelayURLWithFallback(tc.override, tc.advertised, tc.wsFallback, tc.serverURL); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
+	}
+}

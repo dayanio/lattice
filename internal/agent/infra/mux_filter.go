@@ -139,6 +139,12 @@ func (f *FilteringUDPMux) Start() {
 func (f *FilteringUDPMux) readLoop() {
 	defer f.wg.Done()
 
+	// On Linux with a real *net.UDPConn, use recvmmsg (ReadBatch) to amortize
+	// syscall overhead on high-bandwidth nodes (NAS / Exit Node).
+	if f.readLoopBatch() {
+		return
+	}
+
 	buf := make([]byte, 2048)
 	for {
 		n, addr, err := f.realConn.ReadFrom(buf)
@@ -151,40 +157,43 @@ func (f *FilteringUDPMux) readLoop() {
 			// transient error (e.g. EAGAIN); keep running
 			continue
 		}
+		f.dispatchPacket(buf[:n], addr)
+	}
+}
 
-		pkt := buf[:n]
-		udpAddr, _ := addr.(*net.UDPAddr)
+func (f *FilteringUDPMux) dispatchPacket(pkt []byte, addr net.Addr) {
+	udpAddr, _ := addr.(*net.UDPAddr)
 
-		if f.handlePathEcho(pkt, addr) {
-			continue
+	if f.handlePathEcho(pkt, addr) {
+		return
+	}
+	if stun.IsMessage(pkt) {
+		// STUN: inject into the mux so connWorker can dispatch by ufrag.
+		f.chanConn.inject(pkt, addr)
+	} else if f.passThroughCh != nil {
+		// Non-STUN (WireGuard encrypted): forward to DefaultBind using a pooled
+		// buffer to avoid per-packet heap allocations on the receive hot path.
+		n := len(pkt)
+		var (
+			data []byte
+			bp   *[]byte
+		)
+		if n <= passThroughBufSize {
+			bp = passThroughBufPool.Get().(*[]byte)
+			data = (*bp)[:n]
+		} else {
+			data = make([]byte, n)
 		}
-		if stun.IsMessage(pkt) {
-			// STUN: inject into the mux so connWorker can dispatch by ufrag.
-			f.chanConn.inject(pkt, addr)
-		} else if f.passThroughCh != nil {
-			// Non-STUN (WireGuard encrypted): forward to DefaultBind using a pooled
-			// buffer to avoid per-packet heap allocations on the receive hot path.
-			var (
-				data []byte
-				bp   *[]byte
-			)
-			if n <= passThroughBufSize {
-				bp = passThroughBufPool.Get().(*[]byte)
-				data = (*bp)[:n]
-			} else {
-				data = make([]byte, n)
+		copy(data, pkt)
+		select {
+		case f.passThroughCh <- PassThroughPacket{Data: data, Addr: udpAddr, poolBuf: bp}:
+		default:
+			// Channel full: return buffer to pool and drop rather than block the sole reader.
+			if bp != nil {
+				passThroughBufPool.Put(bp)
 			}
-			copy(data, pkt)
-			select {
-			case f.passThroughCh <- PassThroughPacket{Data: data, Addr: udpAddr, poolBuf: bp}:
-			default:
-				// Channel full: return buffer to pool and drop rather than block the sole reader.
-				if bp != nil {
-					passThroughBufPool.Put(bp)
-				}
-				f.droppedCount.Add(1)
-				droppedCounter.Inc()
-			}
+			f.droppedCount.Add(1)
+			droppedCounter.Inc()
 		}
 	}
 }
