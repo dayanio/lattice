@@ -16,10 +16,10 @@ package relay
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,6 +44,8 @@ var _ infra.RelayChannel = (*QUICClient)(nil)
 type QUICClient struct {
 	*relayClient
 
+	certSHA256 string
+
 	mu        sync.Mutex
 	conn      *quic.Conn
 	ctrl      *quic.Stream
@@ -55,13 +57,18 @@ type QUICClient struct {
 // NewQUICClient creates a new QUIC Relay client and starts its connect
 // supervisor. The first dial happens in the background: construction does
 // not fail when the relay is unreachable. The URL may carry a
-// "?token=secret" query parameter; it is stripped before dialing and
-// presented in the Register frame. privateKey is this peer's WireGuard
-// private key, used to answer the relay's per-peer auth challenge.
+// "?token=secret" query parameter and an optional "&cert_sha256=<64-hex>"
+// certificate pin; both are stripped before dialing. privateKey is this peer's
+// WireGuard private key, used to answer the relay's per-peer auth challenge.
 func NewQUICClient(ctx context.Context, localID infra.PeerID, url string, privateKey wgtypes.Key, onMessage func(ctx context.Context, remoteId infra.PeerID, packet *signal.SignalPacket) error) (*QUICClient, error) {
 	serverURL, authToken := splitURLToken(url)
+	certPin := extractURLQueryParam(url, "cert_sha256")
+	if certPin == "" {
+		certPin = os.Getenv("LATTICE_RELAY_CERT_SHA256")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	c := &QUICClient{
+		certSHA256: certPin,
 		relayClient: &relayClient{
 			ctx:        ctx,
 			cancel:     cancel,
@@ -119,9 +126,9 @@ func (c *QUICClient) run() {
 // Connect dials the QUIC server, opens the control stream, and registers.
 // One attempt; the run loop owns reconnection.
 func (c *QUICClient) Connect() error {
-	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec
-		NextProtos:         []string{"relay"},
+	tlsCfg, err := buildQUICClientTLS(c.certSHA256, os.Getenv("LATTICE_RELAY_CA_FILE"), os.Getenv("LATTICE_RELAY_STRICT_TLS") == "1")
+	if err != nil {
+		return err
 	}
 	quicCfg := &quic.Config{
 		EnableDatagrams: true,

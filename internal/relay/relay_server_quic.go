@@ -89,7 +89,7 @@ func (s *QUICServer) Start(addr string, tlsCfg *tls.Config) error {
 	if err != nil {
 		return err
 	}
-	s.log.Info("QUIC Relay relay server listening", "addr", addr)
+	s.log.Info("QUIC Relay relay server listening", "addr", addr, "cert_sha256", CertSHA256Fingerprint(tlsCfg))
 
 	for {
 		conn, err := ln.Accept(context.Background())
