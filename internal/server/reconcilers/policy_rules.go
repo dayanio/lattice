@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alatticeio/lattice/internal/agent/controller"
 	"github.com/alatticeio/lattice/internal/agent/infra"
+	"github.com/alatticeio/lattice/internal/policy"
 	"github.com/alatticeio/lattice/internal/server/dto"
 	"github.com/alatticeio/lattice/internal/server/models"
 )
@@ -76,7 +76,7 @@ func (r *PolicyIdentityResolver) ResolveIPs(name string, now time.Time) []string
 //     labels yet); rules select zero peers, i.e. fail closed
 type PeerRuleCalculator struct {
 	identityResolver *PolicyIdentityResolver
-	evaluator        controller.PolicyEvaluator
+	evaluator        policy.Evaluator
 }
 
 // NewPeerRuleCalculator returns a calculator over the given identity
@@ -84,7 +84,7 @@ type PeerRuleCalculator struct {
 func NewPeerRuleCalculator(resolver *PolicyIdentityResolver) *PeerRuleCalculator {
 	return &PeerRuleCalculator{
 		identityResolver: resolver,
-		evaluator:        controller.NewPolicyEvaluatorWithoutIdentity(),
+		evaluator:        policy.NewEvaluatorWithoutIdentity(),
 	}
 }
 
